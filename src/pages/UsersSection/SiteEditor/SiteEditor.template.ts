@@ -43,6 +43,20 @@ module.exports = `
     <button @click="confirming = false">{{t('cancel')}}</button>
   </section>
   <fieldset v-else class="se-layout" :disabled="busy || !!queueId">
+    <details class="se-theme">
+      <summary data-testid="theme-settings">{{t('theme')}} · {{document.theme ? '#' + document.theme.directoryContentId : t('defaultTheme')}}</summary>
+      <div class="se-stack">
+        <div v-if="document.theme">
+          <small data-testid="theme-cid">CID {{document.theme.storageId}}</small>
+          <button class="se-link" data-testid="reset-theme" @click="resetTheme">{{t('resetTheme')}}</button>
+        </div>
+        <form class="se-row" @submit.prevent="applyTheme">
+          <label>{{t('themeId')}}<input data-testid="theme-id" inputmode="numeric" pattern="[1-9][0-9]*" required v-model.trim="themeId"></label>
+          <button data-testid="apply-theme" :disabled="!themeId">{{t('applyTheme')}}</button>
+        </form>
+        <p class="se-note">{{t('themeHint')}}</p>
+      </div>
+    </details>
     <aside>
       <div class="se-row">
         <h2>{{t('pages')}}</h2>
@@ -96,7 +110,38 @@ module.exports = `
             </select>
           </label>
         </div>
+        <div v-if="siblings.length > 1" class="se-row">
+          <span>{{t('order')}} · {{position+1}} / {{siblings.length}}</span>
+          <div>
+            <button data-testid="page-up" :disabled="position===0" @click="movePage(-1)">↑ {{t('up')}}</button>
+            <button data-testid="page-down" :disabled="position===siblings.length-1" @click="movePage(1)">↓ {{t('down')}}</button>
+          </div>
+        </div>
         <label class="se-check"><input type="checkbox" data-testid="page-include" v-model="page.include"> {{t('include')}}</label>
+        <div class="se-row">
+          <h3>{{t('cover')}}</h3>
+          <template v-if="page.coverContentId">
+            <img class="se-cover" data-testid="cover-image" v-if="images[page.coverContentId]" :src="images[page.coverContentId]" :alt="t('cover')">
+            <span v-else>{{t('missing')}}</span>
+            <button class="se-link" data-testid="remove-cover" @click="$delete(page,'coverContentId')">{{t('removeCover')}}</button>
+          </template>
+          <label class="se-file">{{t('uploadCover')}}<input type="file" data-testid="cover-upload" :accept="accept" @change="upload($event,-1,true)"></label>
+        </div>
+        <details :key="selected" class="se-article">
+          <summary data-testid="article-settings">{{t('article')}}</summary>
+          <div class="se-stack">
+            <label>{{t('articleDate')}}
+              <input data-testid="article-date" maxlength="32" :value="page.article ? page.article.date : ''" @input="editArticle('date',$event.target.value)">
+            </label>
+            <label>{{t('summary')}}
+              <textarea data-testid="article-summary" rows="3" maxlength="1000" :value="page.article ? page.article.summary : ''" @input="editArticle('summary',$event.target.value)"></textarea>
+            </label>
+            <label>{{t('tags')}}
+              <textarea data-testid="article-tags" rows="3" :value="page.article ? page.article.tags.join('\\n') : ''" @input="editArticle('tags',$event.target.value)"></textarea>
+            </label>
+            <div v-if="page.article"><button class="se-link" data-testid="clear-article" @click="$delete(page,'article')">{{t('clearArticle')}}</button></div>
+          </div>
+        </details>
         <h3>{{t('body')}}</h3>
         <p class="se-note">{{t('files')}}</p>
         <template v-for="(block,i) in page.blocks">
@@ -121,6 +166,9 @@ module.exports = `
             <img v-if="images[image.contentId]" :src="images[image.contentId]" :alt="image.alt">
             <span v-else>{{t('missing')}}</span>
             <label>{{t('alt')}}<input maxlength="500" v-model="image.alt"></label>
+            <button data-testid="set-cover" :disabled="page.coverContentId===image.contentId" @click="$set(page,'coverContentId',image.contentId)">
+              {{page.coverContentId===image.contentId ? t('cover') : t('setCover')}}
+            </button>
             <div class="se-row">
               <button data-testid="move-up" :disabled="i===0" :aria-label="t('earlier')" @click="move(i,-1)">←</button>
               <button data-testid="move-down" :disabled="i===page.gallery.length-1" :aria-label="t('later')" @click="move(i,1)">→</button>

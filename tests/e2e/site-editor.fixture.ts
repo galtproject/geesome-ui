@@ -9,7 +9,7 @@ export function mountSiteFixture() {
     async postRequest(path, data) {
       calls.push({path, data: JSON.parse(JSON.stringify(data || {}))});
       if (path === 'render/static-site-generator/get-list') {
-        return {total: 1, list: [{id: 42, entityType: 'group', entityId: '23', title: 'Studio', name: 'studio'}]};
+        return {total: 1, list: [{id: 42, userId: 7, entityType: 'group', entityId: '23', title: 'Studio', name: 'studio'}]};
       }
       if (path === 'user/get-operation-queue/77') {
         if (sessionStorage.getItem('closed-queue')) {
@@ -49,7 +49,13 @@ export function mountSiteFixture() {
       sessionStorage.setItem('image-' + id, url);
       return this.getDbContent(id);
     },
+    async getDbContentByStorageId(storageId) {
+      return {id: 91, userId: 7, mimeType: 'directory', storageId};
+    },
     async getDbContent(id) {
+      if (id === 91 || id === 92) {
+        return {id, storageId: 'bafy' + 'x'.repeat(55), mimeType: 'directory'};
+      }
       return {id, storageId: 'image-' + id, mimeType: 'image/png'};
     },
     async getContentLink(id) {
