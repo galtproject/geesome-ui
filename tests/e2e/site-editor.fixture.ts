@@ -1,10 +1,15 @@
 import Vue from 'vue';
+import Vuex from 'vuex';
+import locale from '@galtproject/vue-locale';
+
 const messages = require('../../locale/en.json');
 
 export function mountSiteFixture() {
   const calls = [];
   (window as any).__SITE_EDITOR__ = calls;
-  Vue.prototype.$locale = {get: key => key.split('.').reduce((value, part) => value[part], messages)};
+  Vue.use(Vuex);
+  Vue.use(locale.plugin, {Vuex});
+  Vue.prototype.$locale.init({lang: 'en', extend: {en: messages}});
   Vue.prototype.$geesome = {
     async postRequest(path, data) {
       calls.push({path, data: JSON.parse(JSON.stringify(data || {}))});

@@ -21,6 +21,7 @@ for (const viewport of [{width: 375, height: 667}, {width: 1280, height: 800}]) 
       await field('section-slug').fill(title.toLowerCase());
       await field('add-section').click();
     }
+    await expect(field('new-page')).toContainText('New page');
     await field('new-page').click();
     await field('page-title').fill('The coast');
     await field('page-slug').fill('coast');
@@ -119,6 +120,8 @@ for (const viewport of [{width: 375, height: 667}, {width: 1280, height: 800}]) 
     await field('theme-settings').click();
     await expect(field('theme-cid')).toContainText('bafy');
     await expect(field('cover-image')).toBeVisible();
+    await expect(field('reset-theme')).toHaveText('Use default template');
+    await expect(page.locator('body')).not.toContainText('site_editor.');
     await field('reset-theme').click();
     await field('remove-cover').click();
     await field('page-down').click();
