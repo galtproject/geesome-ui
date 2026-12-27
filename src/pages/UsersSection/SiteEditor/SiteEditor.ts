@@ -1,0 +1,235 @@
+import './SiteEditor.scss';
+
+const base = 'render/static-site-generator/';
+const slugPattern = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const pageSize = 20;
+const imageTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'];
+
+export default {
+  template: require('./SiteEditor.template'),
+  data() {
+    return {
+      sites: [], offset: 0, total: 0, pageSize, site: null, document: null,
+      revision: 0, saved: '', selected: 0, images: {}, section: null,
+      preview: false, confirming: false, status: '', error: '', busy: false,
+      queueId: null, timer: null, accept: imageTypes.join(',')
+    };
+  },
+  computed: {
+    page() {
+      return this.document && this.document.pages[this.selected];
+    },
+    dirty() {
+      return this.document && this.saved !== JSON.stringify(this.document);
+    },
+    included() {
+      return this.document.pages.filter(page => page.include);
+    },
+    groups() {
+      return [{slug: '', title: this.t('standalone')}, ...this.document.sections].map(section => ({
+        ...section, pages: this.document.pages.filter(page => page.section === section.slug)
+      }));
+    }
+  },
+  created() {
+    this.listSites(0);
+    window.addEventListener('beforeunload', this.beforeUnload);
+  },
+  beforeDestroy() {
+    clearTimeout(this.timer);
+    window.removeEventListener('beforeunload', this.beforeUnload);
+  },
+  beforeRouteLeave(to, from, next) {
+    next(this.mayLeave());
+  },
+  methods: {
+    t(key) {
+      return this.$locale.get('site_editor.' + key);
+    },
+    mayLeave() {
+      return (!this.dirty && !this.busy && !this.section) || window.confirm(this.t('leave'));
+    },
+    beforeUnload(event) {
+      if (this.dirty || this.busy || this.section) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    },
+    message(error, fallback) {
+      const detail = (error && error.response && error.response.data) || error;
+      const code = detail && (detail.code || detail.message || detail);
+      const keys = ['site_editor_revision_changed', 'site_editor_unmanaged_composition',
+        'site_editor_site_unavailable', 'site_editor_image_unavailable', 'site_editor_too_large'];
+      return this.t(keys.find(key => String(code).includes(key)) || fallback);
+    },
+    async perform(action, fallback) {
+      if (this.busy) return;
+      this.busy = true;
+      this.error = this.status = '';
+      try {
+        await action();
+      } catch (e) {
+        this.status = '';
+        this.error = this.message(e, fallback);
+        this.$nextTick(() => this.$refs.error && this.$refs.error.focus());
+      } finally {
+        this.busy = false;
+      }
+    },
+    listSites(offset) {
+      return this.perform(async () => {
+        const {list, total} = await this.$geesome.postRequest(base + 'get-list', {limit: pageSize, offset});
+        this.sites = await Promise.all(list.map(async site => {
+          const id = site.storageId || site.staticId;
+          return {...site, link: id ? await this.$geesome.getContentLink(id) + '/' : ''};
+        }));
+        this.total = total;
+        this.offset = offset;
+      }, 'listError');
+    },
+    request(site, action, body = {}) {
+      return this.$geesome.postRequest(base + 'editor/' + site.id + '/' + action, body);
+    },
+    open(site) {
+      return this.perform(async () => {
+        const {document, revision} = await this.request(site, 'load');
+        this.site = site;
+        this.document = document;
+        this.saved = JSON.stringify(document);
+        this.revision = revision;
+        this.select(0);
+      }, 'loadError');
+    },
+    back() {
+      if (!this.mayLeave()) return;
+      clearTimeout(this.timer);
+      this.queueId = this.document = this.site = this.section = null;
+      this.images = {};
+      this.listSites(this.offset);
+    },
+    select(index) {
+      this.selected = index;
+      this.preview = this.confirming = false;
+      if (!this.page) return;
+      const images = this.images;
+      for (const item of [...this.page.blocks, ...this.page.gallery]) {
+        const id = item.contentId;
+        if (!id || id in images) continue;
+        this.$set(images, id, null);
+        this.$geesome.getDbContent(id)
+          .then(file => this.$geesome.getContentLink(file.storageId))
+          .then(url => this.$set(images, id, url))
+          .catch(() => this.$set(images, id, false));
+      }
+    },
+    createPage() {
+      this.document.pages.push({title: '', slug: '', section: '', include: false,
+        blocks: [{type: 'text', text: ''}], gallery: []});
+      this.select(this.document.pages.length - 1);
+      this.$nextTick(() => this.$refs.pageTitle.focus());
+    },
+    removePage() {
+      if (!window.confirm(this.t('removePageConfirm'))) return;
+      this.document.pages.splice(this.selected, 1);
+      this.select(0);
+    },
+    saveSection() {
+      const {title, slug, editing} = this.section;
+      if (!title.trim() || !slugPattern.test(slug) ||
+          (!editing && this.document.sections.some(section => section.slug === slug))) {
+        this.error = this.t('sectionError');
+        return;
+      }
+      if (editing) this.document.sections.find(section => section.slug === slug).title = title;
+      else this.document.sections.push({title, slug});
+      this.section = null;
+      this.error = '';
+    },
+    save() {
+      return this.perform(async () => {
+        const seen = new Set();
+        for (const [index, page] of this.document.pages.entries()) {
+          if (!page.title.trim() || !slugPattern.test(page.slug) || seen.has(page.slug) ||
+              page.slug === 'index' || page.slug.startsWith('section-')) {
+            this.error = this.t('pageError');
+            this.select(index);
+            this.$nextTick(() => this.$refs.error.focus());
+            return;
+          }
+          seen.add(page.slug);
+        }
+        const {document, revision} = await this.request(this.site, 'save', {
+          revision: this.revision, document: this.document
+        });
+        this.document = document;
+        this.revision = revision;
+        this.saved = JSON.stringify(document);
+        this.status = this.t('saved');
+      }, 'saveError');
+    },
+    upload(event, index = -1) {
+      const files: File[] = Array.from(event.target.files);
+      event.target.value = '';
+      if (!files.length) return;
+      const {blocks, gallery} = this.page;
+      const inline = index >= 0;
+      const cursor = inline ? event.target.closest('.se-paragraph').querySelector('textarea').selectionStart : 0;
+      return this.perform(async () => {
+        if ((inline && blocks.length > 98) || (!inline && gallery.length + files.length > 100)
+            || files.some(file => !imageTypes.includes(file.type) || file.size > 32 * 1024 * 1024)) {
+          this.error = this.t('fileLimit');
+          return;
+        }
+        for (const [i, file] of files.entries()) {
+          this.status = this.t('uploading') + ' ' + (i + 1) + ' / ' + files.length;
+          const {id, storageId} = await this.$geesome.saveFile(file, {async: true});
+          if (!id || !storageId) throw new Error('upload');
+          this.$set(this.images, id, await this.$geesome.getContentLink(storageId));
+          const image = {contentId: Number(id), alt: ''};
+          if (inline) {
+            const text = blocks[index].text;
+            blocks.splice(index, 1, {type: 'text', text: text.slice(0, cursor)},
+              {type: 'image', ...image}, {type: 'text', text: text.slice(cursor)});
+          } else {
+            gallery.push(image);
+          }
+        }
+        this.status = '';
+      }, 'uploadError');
+    },
+    move(index, delta) {
+      const gallery = this.page.gallery;
+      gallery.splice(index + delta, 0, gallery.splice(index, 1)[0]);
+    },
+    publish() {
+      if (!this.revision || this.busy || this.dirty || this.queueId || !this.confirming) return;
+      this.confirming = false;
+      return this.perform(async () => {
+        const job = await this.request(this.site, 'publish', {revision: this.revision});
+        this.queueId = job.id;
+      }, 'publishError').then(() => {
+        if (this.queueId) return this.perform(this.poll, 'pollError');
+      });
+    },
+    async poll() {
+      const id = this.queueId;
+      this.status = this.t('publishing');
+      const queue = await this.$geesome.postRequest('user/get-operation-queue/' + id, {});
+      if (this._isDestroyed || this.queueId !== id) return;
+      const op = queue.asyncOperation;
+      if ((!op && queue.isWaiting !== false) || (op && op.inProcess)) {
+        this.timer = setTimeout(() => this.perform(this.poll, 'pollError'), 2000);
+        return;
+      }
+      this.queueId = null;
+      if (!op || op.errorMessage || !op.output) {
+        this.status = '';
+        this.error = this.t('publishError');
+        return;
+      }
+      const result = typeof op.output === 'string' ? JSON.parse(op.output) : op.output;
+      this.site.link = await this.$geesome.getContentLink(result.storageId) + '/';
+      this.status = this.t('published');
+    }
+  }
+};

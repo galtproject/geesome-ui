@@ -25,6 +25,11 @@ module.exports = `
       <span class="md-list-item-text" v-locale="localeKey + '.chat'"></span>
     </md-list-item>
 
+    <md-list-item :to="{name: 'my-sites'}" v-if="user" data-testid="my-sites-menu">
+      <md-icon class="fas fa-globe"></md-icon>
+      <span class="md-list-item-text" v-locale="localeKey + '.my_sites'"></span>
+    </md-list-item>
+
     <md-list-item :to="{name: 'file-explorer'}" v-if="user">
       <md-icon class="fas fa-hdd"></md-icon>
       <span class="md-list-item-text" v-locale="localeKey + '.file_explorer'"></span>

@@ -1,0 +1,139 @@
+module.exports = `
+<div class="site-editor container-page">
+  <header class="se-row">
+    <div>
+      <button v-if="site" class="se-link" data-testid="back-sites" :disabled="busy" @click="back">← {{t('sites')}}</button>
+      <h1>{{site ? site.title || site.name || '#' + site.id : t('sites')}}</h1>
+    </div>
+    <div v-if="site" class="se-row">
+      <a v-if="site.link" :href="site.link" target="_blank" rel="noopener noreferrer">{{t('open')}} ↗</a>
+      <button data-testid="save-draft" :disabled="busy || !dirty || !!section || !!queueId" @click="save">{{t('save')}}</button>
+      <button class="se-primary" data-testid="publish" :disabled="busy || !!queueId || dirty || !revision || !!section" @click="confirming = true">{{t('publish')}}</button>
+    </div>
+  </header>
+  <div v-if="error" class="se-error" ref="error" tabindex="-1" data-testid="editor-error" role="alert">
+    {{error}}
+    <button v-if="queueId" :disabled="busy" @click="perform(poll, 'pollError')">{{t('check')}}</button>
+    <button v-else-if="!site" :disabled="busy" @click="listSites(offset)">{{t('refresh')}}</button>
+  </div>
+  <p role="status" data-testid="editor-status">{{busy || queueId ? status || t('working') : dirty ? t('unsaved') : status}}</p>
+  <template v-if="!site">
+    <p v-if="!sites.length && !busy && !error">{{t('empty')}}</p>
+    <article v-for="item in sites" :key="item.id" class="se-row se-card">
+      <h2>{{item.title || item.name || '#' + item.id}}</h2>
+      <div class="se-row">
+        <a v-if="item.link" :href="item.link" target="_blank" rel="noopener noreferrer">{{t('open')}} ↗</a>
+        <template v-if="item.entityType === 'group'">
+          <router-link v-if="$router" :to="{name:'static-site-manager', params:{type:'group',id:item.entityId}}">{{t('settings')}}</router-link>
+          <button class="se-primary" :disabled="busy" data-testid="open-site" @click="open(item)">{{t('manage')}}</button>
+        </template>
+      </div>
+    </article>
+    <nav v-if="total > pageSize" class="se-row">
+      <button :disabled="busy || !offset" @click="listSites(offset-pageSize)">{{t('previous')}}</button>
+      <button :disabled="busy || offset+pageSize >= total" @click="listSites(offset+pageSize)">{{t('next')}}</button>
+    </nav>
+  </template>
+  <section v-else-if="confirming" class="se-card">
+    <h2>{{t('confirm')}}</h2>
+    <p v-if="included.length">{{t('scope')}}</p>
+    <p v-else class="se-error" data-testid="empty-publication">{{t('emptyPublication')}}</p>
+    <ul><li v-for="item in included" :key="item.slug">{{item.title}} · /{{item.slug}}.html</li></ul>
+    <button class="se-primary" data-testid="confirm-publish" @click="publish">{{t('publish')}}</button>
+    <button @click="confirming = false">{{t('cancel')}}</button>
+  </section>
+  <fieldset v-else class="se-layout" :disabled="busy || !!queueId">
+    <aside>
+      <div class="se-row">
+        <h2>{{t('pages')}}</h2>
+        <button data-testid="new-page" :disabled="document.pages.length >= 100" @click="createPage">+ {{t('newPage')}}</button>
+      </div>
+      <nav v-for="group in groups" :key="group.slug" v-if="group.slug || group.pages.length">
+        <div class="se-row">
+          <strong>{{group.title}} · {{group.pages.length}}</strong>
+          <button class="se-link" v-if="group.slug" :disabled="!!section" @click="section={slug:group.slug, title:group.title, editing:true}">{{t('rename')}}</button>
+        </div>
+        <button v-for="item in group.pages" class="se-item" data-testid="page-item" :aria-current="item === page ? 'page' : null" @click="select(document.pages.indexOf(item))">
+          {{item.title || t('untitled')}} <small v-if="!item.include">{{t('draft')}}</small>
+        </button>
+      </nav>
+      <button v-if="!section" class="se-link" data-testid="new-section" :disabled="document.sections.length >= 30" @click="section = {title:'',slug:''}">+ {{t('newSection')}}</button>
+      <form v-else @submit.prevent="saveSection" class="se-stack">
+        <label>{{t('sectionTitle')}}<input data-testid="section-title" maxlength="160" v-model="section.title"></label>
+        <label v-if="!section.editing">{{t('slug')}}<input data-testid="section-slug" maxlength="80" v-model="section.slug" placeholder="photo"></label>
+        <div class="se-row">
+          <button type="submit" class="se-primary" data-testid="add-section">{{section.editing ? t('rename') : t('add')}}</button>
+          <button type="button" @click="section = null">{{t('cancel')}}</button>
+        </div>
+      </form>
+    </aside>
+    <main v-if="page" class="se-card se-stack">
+      <div class="se-row">
+        <h2>{{preview ? t('local') : t('edit')}}</h2>
+        <button data-testid="preview" @click="preview = !preview">{{preview ? t('edit') : t('preview')}}</button>
+      </div>
+      <article v-if="preview" class="se-preview" data-testid="local-preview">
+        <h1>{{page.title}}</h1>
+        <template v-for="block in page.blocks">
+          <p v-if="block.type === 'text'">{{block.text}}</p>
+          <img v-else-if="images[block.contentId]" :src="images[block.contentId]" :alt="block.alt">
+          <span v-else>{{t('missing')}}</span>
+        </template>
+        <div class="se-gallery">
+          <template v-for="image in page.gallery">
+            <img v-if="images[image.contentId]" :src="images[image.contentId]" :alt="image.alt">
+            <span v-else>{{t('missing')}}</span>
+          </template>
+        </div>
+      </article>
+      <template v-else>
+        <label>{{t('title')}}<input ref="pageTitle" data-testid="page-title" maxlength="160" v-model="page.title"></label>
+        <div class="se-pair">
+          <label>{{t('slug')}}<input data-testid="page-slug" maxlength="80" v-model="page.slug" placeholder="dark-cream"></label>
+          <label>{{t('section')}}
+            <select data-testid="page-section" v-model="page.section">
+              <option v-for="group in groups" :value="group.slug">{{group.title}}</option>
+            </select>
+          </label>
+        </div>
+        <label class="se-check"><input type="checkbox" data-testid="page-include" v-model="page.include"> {{t('include')}}</label>
+        <h3>{{t('body')}}</h3>
+        <p class="se-note">{{t('files')}}</p>
+        <template v-for="(block,i) in page.blocks">
+          <div class="se-paragraph" v-if="block.type === 'text'">
+            <textarea rows="4" data-testid="block-text" maxlength="20000" v-model="block.text" :aria-label="t('paragraph')+' '+(i+1)"></textarea>
+            <label class="se-file">{{t('insert')}}<input type="file" data-testid="inline-upload" :accept="accept" @change="upload($event,i)"></label>
+          </div>
+          <div v-else class="se-media">
+            <img v-if="images[block.contentId]" :src="images[block.contentId]" :alt="block.alt">
+            <span v-else>{{t('missing')}}</span>
+            <label>{{t('alt')}}<input maxlength="500" v-model="block.alt"></label>
+            <button @click="page.blocks.splice(i,1)">{{t('remove')}}</button>
+          </div>
+        </template>
+        <button v-if="!page.blocks.length" @click="page.blocks.push({type:'text',text:''})">+ {{t('paragraph')}}</button>
+        <div class="se-row">
+          <h3>{{t('gallery')}} · {{page.gallery.length}}</h3>
+          <label class="se-file">+ {{t('upload')}}<input type="file" data-testid="gallery-upload" :accept="accept" multiple @change="upload($event)"></label>
+        </div>
+        <div v-if="page.gallery.length" class="se-gallery">
+          <div v-for="(image,i) in page.gallery" data-testid="gallery-item" class="se-stack">
+            <img v-if="images[image.contentId]" :src="images[image.contentId]" :alt="image.alt">
+            <span v-else>{{t('missing')}}</span>
+            <label>{{t('alt')}}<input maxlength="500" v-model="image.alt"></label>
+            <div class="se-row">
+              <button data-testid="move-up" :disabled="i===0" :aria-label="t('earlier')" @click="move(i,-1)">←</button>
+              <button data-testid="move-down" :disabled="i===page.gallery.length-1" :aria-label="t('later')" @click="move(i,1)">→</button>
+              <button class="se-link" @click="page.gallery.splice(i,1)">{{t('remove')}}</button>
+            </div>
+          </div>
+        </div>
+        <div><button class="se-link" @click="removePage">{{t('removePage')}}</button></div>
+      </template>
+    </main>
+    <main v-else class="se-card">
+      <h2>{{t('start')}}</h2>
+      <p>{{t('startHint')}}</p>
+    </main>
+  </fieldset>
+</div>`;

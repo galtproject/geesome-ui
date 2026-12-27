@@ -29,6 +29,7 @@ import ChatPage from "./pages/ChatPage/ChatPage";
 import UserProfileByStaticId from "./pages/UsersSection/UserProfile/UserProfileByStaticId/UserProfileByStaticId";
 import SocNetClient from "./pages/UsersSection/SocNetClient/SocNetClient";
 import SocNetChannel from "./pages/UsersSection/SocNetChannel/SocNetChannel";
+import SiteEditor from "./pages/UsersSection/SiteEditor/SiteEditor";
 import StaticSiteManager from "./pages/UsersSection/StaticSiteManager/StaticSiteManager";
 import NewUserRegister from "./pages/UsersSection/NewUser/NewUserRegister/NewUserRegister";
 import NewUserInvite from "./pages/UsersSection/NewUser/NewUserInvite/NewUserInvite";
@@ -81,6 +82,11 @@ export default new Router({
       path: '/profile/soc-net-client/:socNet/:accId/:channelId',
       name: 'soc-net-channel',
       component: SocNetChannel
+    },
+    {
+      path: '/profile/sites',
+      name: 'my-sites',
+      component: SiteEditor
     },
     {
       path: '/profile/static-site-manager/:type/:id',

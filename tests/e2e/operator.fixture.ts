@@ -1,3 +1,5 @@
+import SiteEditor from '../../src/pages/UsersSection/SiteEditor/SiteEditor';
+import {mountSiteFixture} from './site-editor.fixture';
 import Vue from 'vue';
 import DesktopClientPage from '../../src/pages/DesktopClientPage/DesktopClientPage';
 import VueMaterial from 'vue-material';
@@ -1471,9 +1473,13 @@ Vue.prototype.$geesome = {
   }
 };
 
+if (getCurrentPage() === 'site-editor') {
+  mountSiteFixture();
+}
+
 new Vue({
   el: '#app',
-  components: {DesktopClientPage, PinServices, PostItem, NewPostControl, StorageSpacePage, ActivityPubRemoteObjectsPage, ActivityPubSourcesPage, BlueskySourcesPage, SocialMigrationPage, AddSocNetClientModal, ChatDeviceSecurity, EncryptedDirectChat},
+  components: {SiteEditor, DesktopClientPage, PinServices, PostItem, NewPostControl, StorageSpacePage, ActivityPubRemoteObjectsPage, ActivityPubSourcesPage, BlueskySourcesPage, SocialMigrationPage, AddSocNetClientModal, ChatDeviceSecurity, EncryptedDirectChat},
   data() {
     return {
       currentPage: getCurrentPage(),
@@ -1506,7 +1512,8 @@ new Vue({
   },
   template: `
     <main>
-      <desktop-client-page v-if="currentPage === 'desktop-client'" />
+      <site-editor v-if="currentPage === 'site-editor'" />
+      <desktop-client-page v-else-if="currentPage === 'desktop-client'" />
       <section v-else-if="currentPage === 'post-html-safety'" aria-label="Post HTML safety fixture">
         <h1>Post HTML safety</h1>
         <post-item :value="postFixture" :group="postFixtureGroup" />
@@ -1544,6 +1551,9 @@ new Vue({
 });
 
 function getCurrentPage() {
+  if (window.location.hash === '#site-editor') {
+    return 'site-editor';
+  }
   if (window.location.hash === '#desktop-client') { return 'desktop-client'; }
   if (window.location.hash === '#storage-space') {
     return 'storage-space';
