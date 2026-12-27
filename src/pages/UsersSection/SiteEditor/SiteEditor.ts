@@ -10,7 +10,7 @@ export default {
   data() {
     return {
       sites: [], offset: 0, total: 0, pageSize, site: null, document: null,
-      revision: 0, saved: '', selected: 0, images: {}, section: null,
+      themeId: '', revision: 0, saved: '', selected: 0, images: {}, section: null,
       preview: false, confirming: false, status: '', error: '', busy: false,
       queueId: null, timer: null, accept: imageTypes.join(',')
     };
@@ -18,6 +18,12 @@ export default {
   computed: {
     page() {
       return this.document && this.document.pages[this.selected];
+    },
+    siblings() {
+      return this.page ? this.document.pages.filter(item => item.section === this.page.section) : [];
+    },
+    position() {
+      return this.siblings.indexOf(this.page);
     },
     dirty() {
       return this.document && this.saved !== JSON.stringify(this.document);
@@ -59,7 +65,8 @@ export default {
       const detail = (error && error.response && error.response.data) || error;
       const code = detail && (detail.code || detail.message || detail);
       const keys = ['site_editor_revision_changed', 'site_editor_unmanaged_composition',
-        'site_editor_site_unavailable', 'site_editor_image_unavailable', 'site_editor_too_large'];
+        'site_editor_site_unavailable', 'site_editor_image_unavailable', 'site_editor_too_large',
+        'site_editor_theme_invalid', 'site_editor_theme_unavailable'];
       return this.t(keys.find(key => String(code).includes(key)) || fallback);
     },
     async perform(action, fallback) {
@@ -94,6 +101,7 @@ export default {
       return this.perform(async () => {
         const {document, revision} = await this.request(site, 'load');
         this.site = site;
+        this.themeId = '';
         this.document = document;
         this.saved = JSON.stringify(document);
         this.revision = revision;
@@ -112,7 +120,7 @@ export default {
       this.preview = this.confirming = false;
       if (!this.page) return;
       const images = this.images;
-      for (const item of [...this.page.blocks, ...this.page.gallery]) {
+      for (const item of [...this.page.blocks, ...this.page.gallery, {contentId: this.page.coverContentId}]) {
         const id = item.contentId;
         if (!id || id in images) continue;
         this.$set(images, id, null);
@@ -121,6 +129,36 @@ export default {
           .then(url => this.$set(images, id, url))
           .catch(() => this.$set(images, id, false));
       }
+    },
+    applyTheme() {
+      return this.perform(async () => {
+        const id = Number(this.themeId);
+        if (!Number.isSafeInteger(id) || id < 1) throw new Error('invalid directory ID');
+        const file = await this.$geesome.getDbContent(id);
+        if (!file || file.mimeType !== 'directory' || !file.storageId) throw new Error('invalid directory');
+        // Public metadata omits the owner, so confirm the exact row in the owner's library.
+        const owned = file.userId ? file : await this.$geesome.getDbContentByStorageId(file.storageId);
+        if (!owned || Number(owned.id) !== id || !owned.userId || Number(owned.userId) !== Number(this.site.userId)
+            || owned.storageId !== file.storageId || owned.isRemote || owned.isDeleted || owned.encryptedManifestStorageId) {
+          throw new Error('unavailable directory');
+        }
+        this.$set(this.document, 'theme', {directoryContentId: id, storageId: owned.storageId});
+        this.themeId = '';
+      }, 'site_editor_theme_unavailable');
+    },
+    resetTheme() {
+      this.$delete(this.document, 'theme');
+      this.themeId = this.error = '';
+    },
+    movePage(delta) {
+      const other = this.siblings[this.position + delta];
+      if (!other) return;
+      const pages = this.document.pages;
+      const target = pages.indexOf(other);
+      const current = this.page;
+      this.$set(pages, this.selected, other);
+      this.$set(pages, target, current);
+      this.selected = target;
     },
     createPage() {
       this.document.pages.push({title: '', slug: '', section: '', include: false,
@@ -167,7 +205,7 @@ export default {
         this.status = this.t('saved');
       }, 'saveError');
     },
-    upload(event, index = -1) {
+    upload(event, index = -1, cover = false) {
       const files: File[] = Array.from(event.target.files);
       event.target.value = '';
       if (!files.length) return;
@@ -175,7 +213,7 @@ export default {
       const inline = index >= 0;
       const cursor = inline ? event.target.closest('.se-paragraph').querySelector('textarea').selectionStart : 0;
       return this.perform(async () => {
-        if ((inline && blocks.length > 98) || (!inline && gallery.length + files.length > 100)
+        if ((inline && blocks.length > 98) || (!cover && !inline && gallery.length + files.length > 100)
             || files.some(file => !imageTypes.includes(file.type) || file.size > 32 * 1024 * 1024)) {
           this.error = this.t('fileLimit');
           return;
@@ -186,7 +224,9 @@ export default {
           if (!id || !storageId) throw new Error('upload');
           this.$set(this.images, id, await this.$geesome.getContentLink(storageId));
           const image = {contentId: Number(id), alt: ''};
-          if (inline) {
+          if (cover) {
+            this.$set(this.page, 'coverContentId', image.contentId);
+          } else if (inline) {
             const text = blocks[index].text;
             blocks.splice(index, 1, {type: 'text', text: text.slice(0, cursor)},
               {type: 'image', ...image}, {type: 'text', text: text.slice(cursor)});

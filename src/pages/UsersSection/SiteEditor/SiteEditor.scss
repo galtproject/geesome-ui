@@ -21,6 +21,14 @@
   .se-row, .se-media { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
   .se-layout { display: grid; align-items: start; grid-template-columns: minmax(230px, 27%) minmax(0, 1fr); gap: 24px; padding: 0; border: 0; margin: 0; }
   .se-card { padding: clamp(14px, 2vw, 24px); border: 1px solid var(--line); border-radius: 12px; background: white; margin-bottom: 12px; }
+  .se-theme {
+    grid-column: 1 / -1;
+    summary { cursor: pointer; color: var(--accent); padding: 8px 0; }
+    .se-stack { max-width: 560px; }
+    form { align-items: flex-end; justify-content: flex-start; }
+    small { display: block; }
+  }
+  .se-cover { width: 96px; height: 72px; object-fit: contain; }
   aside { padding: 6px 0; align-items: stretch; }
   nav { border-top: 1px solid var(--line); padding-top: 10px; gap: 3px; }
   label { display: block; font-size: 14px; font-weight: 500; }
