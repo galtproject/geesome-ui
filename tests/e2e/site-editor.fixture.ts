@@ -1,0 +1,59 @@
+import Vue from 'vue';
+const messages = require('../../locale/en.json');
+
+export function mountSiteFixture() {
+  const calls = [];
+  (window as any).__SITE_EDITOR__ = calls;
+  Vue.prototype.$locale = {get: key => key.split('.').reduce((value, part) => value[part], messages)};
+  Vue.prototype.$geesome = {
+    async postRequest(path, data) {
+      calls.push({path, data: JSON.parse(JSON.stringify(data || {}))});
+      if (path === 'render/static-site-generator/get-list') {
+        return {total: 1, list: [{id: 42, entityType: 'group', entityId: '23', title: 'Studio', name: 'studio'}]};
+      }
+      if (path === 'user/get-operation-queue/77') {
+        if (sessionStorage.getItem('closed-queue')) {
+          return {isWaiting: false, asyncOperation: null};
+        }
+        return {asyncOperation: {inProcess: false, errorMessage: null, output: JSON.stringify({storageId: 'published'})}};
+      }
+      const saved = JSON.parse(sessionStorage.getItem('editor-draft') || 'null') ||
+        {revision: 0, document: {pages: [], sections: []}};
+      const prefix = 'render/static-site-generator/editor/42/';
+      if (path === prefix + 'load') {
+        return saved;
+      }
+      if (data.revision !== saved.revision) {
+        throw {code: 'site_editor_revision_changed'};
+      }
+      if (path === prefix + 'save') {
+        const updated = {revision: saved.revision + 1, document: data.document};
+        sessionStorage.setItem('editor-draft', JSON.stringify(updated));
+        return JSON.parse(JSON.stringify(updated));
+      }
+      if (path === prefix + 'publish') {
+        return {id: 77};
+      }
+      throw new Error('Unexpected request ' + path);
+    },
+    async saveFile(file) {
+      if (file.name === 'failed.png') {
+        throw new Error('Upload failed');
+      }
+      const id = Number(file.name.split('.')[0]);
+      const url = await new Promise<string>(resolve => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.readAsDataURL(file);
+      });
+      sessionStorage.setItem('image-' + id, url);
+      return this.getDbContent(id);
+    },
+    async getDbContent(id) {
+      return {id, storageId: 'image-' + id, mimeType: 'image/png'};
+    },
+    async getContentLink(id) {
+      return sessionStorage.getItem(id) || '/ipfs/' + id;
+    }
+  };
+}

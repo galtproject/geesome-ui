@@ -3,6 +3,9 @@
   --accent: #2456ae;
   --line: #ced7e3;
   color: var(--ink);
+  background: #f5f7fb;
+  color-scheme: light;
+  a { color: var(--accent); }
   padding: clamp(12px, 3vw, 36px);
   width: 100%;
   max-width: 1160px;
