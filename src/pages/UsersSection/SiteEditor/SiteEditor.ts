@@ -1,5 +1,7 @@
 import './SiteEditor.scss';
 
+const isEqual = require('lodash/isEqual');
+const cloneDeep = require('lodash/cloneDeep');
 const base = 'render/static-site-generator/';
 const slugPattern = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const pageSize = 20;
@@ -10,7 +12,7 @@ export default {
   data() {
     return {
       sites: [], offset: 0, total: 0, pageSize, site: null, document: null,
-      themeId: '', revision: 0, saved: '', selected: 0, images: {}, section: null,
+      themeId: '', revision: 0, saved: null, selected: 0, images: {}, section: null,
       preview: false, confirming: false, status: '', error: '', busy: false,
       queueId: null, timer: null, accept: imageTypes.join(',')
     };
@@ -26,7 +28,7 @@ export default {
       return this.siblings.indexOf(this.page);
     },
     dirty() {
-      return this.document && this.saved !== JSON.stringify(this.document);
+      return this.document && !isEqual(this.saved, this.document);
     },
     included() {
       return this.document.pages.filter(page => page.include);
@@ -103,7 +105,7 @@ export default {
         this.site = site;
         this.themeId = '';
         this.document = document;
-        this.saved = JSON.stringify(document);
+        this.saved = cloneDeep(document);
         this.revision = revision;
         this.select(0);
       }, 'loadError');
@@ -183,6 +185,10 @@ export default {
       this.section = null;
       this.error = '';
     },
+    editArticle(field, value) {
+      if (!this.page.article) this.$set(this.page, 'article', {date: '', summary: '', tags: []});
+      this.page.article[field] = field === 'tags' ? value.split('\n') : value;
+    },
     save() {
       return this.perform(async () => {
         const seen = new Set();
@@ -194,6 +200,18 @@ export default {
             this.$nextTick(() => this.$refs.error.focus());
             return;
           }
+          const article = page.article;
+          if (article) {
+            const tags = article.tags.map(tag => tag.trim()).filter(Boolean);
+            if (tags.length > 20 || tags.some(tag => tag.length > 60)) {
+              this.error = this.t('tagsError');
+              this.select(index);
+              this.$nextTick(() => this.$refs.error.focus());
+              return;
+            }
+            if (!article.date.trim() && !article.summary.trim() && !tags.length) this.$delete(page, 'article');
+            else article.tags = tags;
+          }
           seen.add(page.slug);
         }
         const {document, revision} = await this.request(this.site, 'save', {
@@ -201,7 +219,7 @@ export default {
         });
         this.document = document;
         this.revision = revision;
-        this.saved = JSON.stringify(document);
+        this.saved = cloneDeep(document);
         this.status = this.t('saved');
       }, 'saveError');
     },

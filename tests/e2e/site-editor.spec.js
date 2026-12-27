@@ -143,4 +143,55 @@ for (const viewport of [{width: 375, height: 667}, {width: 1280, height: 800}]) 
     await expect(field('editor-error')).toContainText('draft changed');
     await expect(field('page-title')).toHaveValue('Still editable');
   });
+
+  test('optional article fields and stable theme selection at ' + viewport.width, async ({page, baseURL}) => {
+    const field = name => page.getByTestId(name);
+    await page.setViewportSize(viewport);
+    await page.goto(baseURL + '/#site-editor');
+    await page.evaluate(() => sessionStorage.setItem('editor-draft', JSON.stringify({
+      revision: 1,
+      document: {
+        theme: {storageId: 'bafy' + 'x'.repeat(55), directoryContentId: 91},
+        pages: [{title: 'Studio notes', slug: 'studio', blocks: [], gallery: [], section: '', include: true}],
+        sections: []
+      }
+    })));
+    await field('open-site').click();
+    await field('theme-settings').click();
+    await field('reset-theme').click();
+    await expect(field('save-draft')).toBeEnabled();
+    await field('theme-id').fill('91');
+    await field('apply-theme').click();
+    await expect(field('theme-cid')).toContainText('bafy');
+    await expect(field('save-draft')).toBeDisabled();
+    await field('theme-settings').click();
+    await field('article-settings').click();
+    await expect(field('save-draft')).toBeDisabled();
+    await field('article-date').fill('09.10.2026');
+    await field('article-summary').fill('A new sculpture');
+    for (const invalid of ['x'.repeat(61), Array(21).fill('#art').join('\n')]) {
+      await field('article-tags').fill(invalid);
+      await field('save-draft').click();
+      await expect(field('editor-error')).toContainText('20 article tags');
+    }
+    await field('article-tags').fill(' #3D \n\n#art');
+    await field('save-draft').click();
+    await expect(field('save-draft')).toBeDisabled();
+    await page.reload();
+    await field('open-site').click();
+    await field('article-settings').click();
+    await expect(field('article-date')).toHaveValue('09.10.2026');
+    await expect(field('article-summary')).toHaveValue('A new sculpture');
+    await expect(field('article-tags')).toHaveValue('#3D\n#art');
+    await assertNoHorizontalOverflow(page);
+    await captureScreenshot(page, dir, 'article-' + viewport.width + '.png');
+    await field('clear-article').click();
+    await expect(field('article-date')).toHaveValue('');
+    await field('article-summary').fill(' ');
+    await field('save-draft').click();
+    await expect(field('save-draft')).toBeDisabled();
+    const saved = await page.evaluate(() => JSON.parse(sessionStorage.getItem('editor-draft')));
+    expect(saved.document.pages[0]).not.toHaveProperty('article');
+    expect(saved.revision).toBe(3);
+  });
 }

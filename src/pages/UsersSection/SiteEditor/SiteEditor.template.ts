@@ -127,6 +127,21 @@ module.exports = `
           </template>
           <label class="se-file">{{t('uploadCover')}}<input type="file" data-testid="cover-upload" :accept="accept" @change="upload($event,-1,true)"></label>
         </div>
+        <details :key="selected" class="se-article">
+          <summary data-testid="article-settings">{{t('article')}}</summary>
+          <div class="se-stack">
+            <label>{{t('articleDate')}}
+              <input data-testid="article-date" maxlength="32" :value="page.article ? page.article.date : ''" @input="editArticle('date',$event.target.value)">
+            </label>
+            <label>{{t('summary')}}
+              <textarea data-testid="article-summary" rows="3" maxlength="1000" :value="page.article ? page.article.summary : ''" @input="editArticle('summary',$event.target.value)"></textarea>
+            </label>
+            <label>{{t('tags')}}
+              <textarea data-testid="article-tags" rows="3" :value="page.article ? page.article.tags.join('\\n') : ''" @input="editArticle('tags',$event.target.value)"></textarea>
+            </label>
+            <div v-if="page.article"><button class="se-link" data-testid="clear-article" @click="$delete(page,'article')">{{t('clearArticle')}}</button></div>
+          </div>
+        </details>
         <h3>{{t('body')}}</h3>
         <p class="se-note">{{t('files')}}</p>
         <template v-for="(block,i) in page.blocks">
