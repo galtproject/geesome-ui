@@ -14,6 +14,10 @@ export function mountSiteFixture() {
     async postRequest(path, data) {
       calls.push({path, data: JSON.parse(JSON.stringify(data || {}))});
       if (path === 'render/static-site-generator/get-list') {
+        if (sessionStorage.getItem('fail-list')) {
+          sessionStorage.removeItem('fail-list');
+          throw new Error('Offline');
+        }
         return {total: 1, list: [{id: 42, userId: 7, entityType: 'group', entityId: '23', title: 'Studio', name: 'studio'}]};
       }
       if (path === 'user/get-operation-queue/77') {
@@ -32,6 +36,10 @@ export function mountSiteFixture() {
         throw {code: 'site_editor_revision_changed'};
       }
       if (path === prefix + 'save') {
+        if (sessionStorage.getItem('fail-save')) {
+          sessionStorage.removeItem('fail-save');
+          throw new Error('Offline');
+        }
         const updated = {revision: saved.revision + 1, document: data.document};
         sessionStorage.setItem('editor-draft', JSON.stringify(updated));
         return JSON.parse(JSON.stringify(updated));

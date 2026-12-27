@@ -29,6 +29,8 @@
       top: 0;
     }
     &.md-active {
+      // The full drawer also needs to sit above the mobile overlay (990).
+      z-index: 999;
       bottom: 0;
     }
     .drawer-header {

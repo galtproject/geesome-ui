@@ -51,11 +51,19 @@ for (const viewport of [{width: 375, height: 667}, {width: 1280, height: 800}]) 
     await field('gallery-upload').setInputFiles([await image(12, '#a46042'), await image(13, '#d6bc8e')]);
     await expect(field('gallery-item')).toHaveCount(2);
     await field('move-up').last().click();
+    await expect(field('save-draft')).toBeInViewport({ratio: 1});
+    await expect(field('editor-status')).toBeInViewport({ratio: 1});
+    await expect(field('editor-status')).toHaveText('Unsaved changes');
     await field('save-draft').click();
     await expect(field('save-draft')).toBeDisabled();
     await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem('editor-draft'))?.revision)).toBe(1);
     await field('publish').click();
     await expect(field('empty-publication')).toBeVisible();
+    await page.evaluate(() => sessionStorage.setItem('fail-list', 'once'));
+    await field('back-sites').click();
+    await expect(field('editor-error')).toBeVisible();
+    await field('reload-sites').click();
+    await expect(field('editor-error')).toHaveCount(0);
     await page.reload();
     await field('open-site').click();
     await expect(field('page-title')).toHaveValue('The coast');
@@ -92,7 +100,11 @@ for (const viewport of [{width: 375, height: 667}, {width: 1280, height: 800}]) 
       await expect(field('theme-cid')).toContainText('bafy');
     }
     await field('theme-id').fill('');
+    const browse = async () => {
+      if (viewport.width === 375) await field('toggle-pages').click();
+    };
     for (const [title, section] of [['Gallery', 'art'], ['Hills', 'photo']]) {
+      await browse();
       await field('new-page').click();
       await field('page-title').fill(title);
       await field('page-slug').fill(title.toLowerCase());
@@ -104,10 +116,11 @@ for (const viewport of [{width: 375, height: 667}, {width: 1280, height: 800}]) 
     await field('cover-upload').setInputFiles(await image(14, '#6d969d'));
     await expect(field('cover-image')).toBeVisible();
     await expect(field('gallery-item')).toHaveCount(0);
+    await browse();
     await field('page-item').filter({hasText: 'The coast'}).click();
     await field('set-cover').last().click();
     await expect(field('set-cover').last()).toBeDisabled();
-    await shot('theme');
+    await shot('gallery');
     await field('save-draft').click();
     await expect(field('save-draft')).toBeDisabled();
     const draft = () => page.evaluate(() => JSON.parse(sessionStorage.getItem('editor-draft')).document);
@@ -120,12 +133,17 @@ for (const viewport of [{width: 375, height: 667}, {width: 1280, height: 800}]) 
     await field('theme-settings').click();
     await expect(field('theme-cid')).toContainText('bafy');
     await expect(field('cover-image')).toBeVisible();
+    await field('template-ids').click();
+    await expect(field('theme-cid')).toBeVisible();
+    await shot('theme');
     await expect(field('reset-theme')).toHaveText('Use default template');
     await expect(page.locator('body')).not.toContainText('site_editor.');
     await field('reset-theme').click();
     await field('remove-cover').click();
+    await field('page-settings').click();
     await field('page-down').click();
     await expect(field('page-title')).toHaveValue('Hills');
+    await browse();
     await field('page-item').filter({hasText: 'The coast'}).click();
     await field('page-include').uncheck();
     await field('save-draft').click();
@@ -174,8 +192,10 @@ for (const viewport of [{width: 375, height: 667}, {width: 1280, height: 800}]) 
     await field('article-summary').fill('A new sculpture');
     for (const invalid of ['x'.repeat(61), Array(21).fill('#art').join('\n')]) {
       await field('article-tags').fill(invalid);
+      await field('article-settings').click();
       await field('save-draft').click();
       await expect(field('editor-error')).toContainText('20 article tags');
+      await expect(field('article-tags')).toBeFocused();
     }
     await field('article-tags').fill(' #3D \n\n#art');
     await field('save-draft').click();
@@ -197,4 +217,128 @@ for (const viewport of [{width: 375, height: 667}, {width: 1280, height: 800}]) 
     expect(saved.document.pages[0]).not.toHaveProperty('article');
     expect(saved.revision).toBe(3);
   });
+
+  test('navigate and review a 91-page portfolio at ' + viewport.width, async ({page, baseURL}) => {
+    const field = name => page.getByTestId(name);
+    const mobile = viewport.width === 375;
+    const shot = async name => {
+      await page.mouse.move(1, 1);
+      await assertImagesLoaded(page);
+      await assertNoHorizontalOverflow(page);
+      await expect(page.locator('body')).not.toContainText('site_editor.');
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+      await captureScreenshot(page, dir, name + '-' + viewport.width + '.png', {preserveScroll: true});
+    };
+    await page.setViewportSize(viewport);
+    await page.goto(baseURL + '/#site-editor');
+    await page.evaluate(() => {
+      const sections = ['Illustrations', 'Sculptures', 'Photography', 'Sketchbooks'].map(title =>
+        ({title, slug: title.toLowerCase()}));
+      const pages = Array.from({length: 91}, (_, i) => ({
+        title: i === 0 ? 'The Call of Howard' : i === 90 ? 'Winter light' :
+          ['Coastal studies', 'Morning at the harbour', 'The garden', 'After the rain'][i % 4] + ' · ' + (i + 1),
+        slug: 'work-' + (i + 1), include: true, section: sections[Math.floor(i / 23)].slug,
+        blocks: [{type: 'text', text: 'A series of studies in ink and charcoal, drawn along the northern coast.'}],
+        gallery: []
+      }));
+      sessionStorage.setItem('editor-draft', JSON.stringify({revision: 4, document: {
+        sections, pages, theme: {storageId: 'bafy' + 'x'.repeat(55), directoryContentId: 91}
+      }}));
+    });
+    await expect(field('open-site')).toHaveText('Edit pages');
+    await shot('sites');
+    await field('open-site').click();
+    await expect(field('block-text')).toBeInViewport();
+    await expect(field('theme-cid')).toBeHidden();
+    await shot('workspace');
+    if (mobile) await field('toggle-pages').click();
+    await expect(field('page-item')).toHaveCount(91);
+    await field('page-search').fill('absent');
+    await expect(field('page-item')).toHaveCount(0);
+    await field('page-search').fill('work-');
+    await field('page-item').nth(90).click();
+    await expect(field('page-title')).toHaveValue('Winter light');
+    if (mobile) await field('toggle-pages').click();
+    await expect(field('page-search')).toHaveValue('work-');
+    const current = field('page-item').last();
+    await expect(current).toHaveAttribute('aria-current', 'page');
+    await expect(current).toBeInViewport();
+    if (mobile) await expect(current).toBeFocused();
+    await shot('navigation');
+    await field('rename-section').last().click();
+    await expect(field('section-title')).toBeFocused();
+    await expect(field('save-draft')).toBeDisabled();
+    if (!mobile) {
+      await page.setViewportSize({width: 390, height: 844});
+      await expect(field('section-title')).toBeInViewport();
+    }
+    await field('cancel-section').click();
+    await page.setViewportSize(viewport);
+    await field('rename-section').last().click();
+    await field('section-title').fill('Travel sketchbooks');
+    await field('add-section').click();
+    await expect(field('page-section').locator('option').last()).toHaveText('Travel sketchbooks');
+    await field('page-search').fill('winter');
+    await expect(field('page-item')).toHaveCount(1);
+    await field('page-item').first().press('Enter');
+    await field('page-section').selectOption('illustrations');
+    await field('page-settings').click();
+    await field('page-slug').fill('index');
+    await field('page-settings').click();
+    await field('save-draft').click();
+    await expect(field('page-slug')).toBeFocused();
+    await field('page-slug').fill('winter');
+    await page.evaluate(() => sessionStorage.setItem('fail-save', 'once'));
+    await field('save-draft').click();
+    await expect(field('editor-error')).toContainText('try again');
+    await expect(field('page-title')).toHaveValue('Winter light');
+    await field('save-draft').click();
+    await expect(field('editor-status')).toContainText('Draft saved');
+    await field('publish').click();
+    await expect(field('publish')).toHaveCount(0);
+    await expect(field('publication-pages')).toContainText('91');
+    await field('publication-pages').click();
+    await expect(field('confirm-publish')).toBeInViewport({ratio: 1});
+    await expect(field('cancel-publish')).toBeInViewport({ratio: 1});
+    await shot('publication');
+    await field('cancel-publish').click();
+    await expect(field('publish')).toBeFocused();
+    await expect(field('page-section')).toHaveValue('illustrations');
+    page.once('dialog', dialog => dialog.accept());
+    await field('remove-page').click();
+    await expect(field('page-title')).toHaveValue('Morning at the harbour · 90');
+    if (mobile) await field('toggle-pages').click();
+    await expect(field('page-search')).toHaveValue('');
+    await expect(field('page-item')).toHaveCount(90);
+    await field('new-page').click();
+    await expect(field('page-title')).toBeFocused();
+    await field('page-title').fill('Work 1');
+    await expect(field('page-slug')).toHaveValue('work-1-2');
+    await field('page-slug').fill('forest');
+    await field('page-title').fill('The forest');
+    await expect(field('page-slug')).toHaveValue('forest');
+    page.once('dialog', dialog => dialog.dismiss());
+    await field('back-sites').click();
+    await expect(field('page-title')).toHaveValue('The forest');
+  });
 }
+
+test('mobile full drawer receives clicks above the overlay', async ({page, baseURL}) => {
+  await page.setViewportSize({width: 390, height: 844});
+  await page.goto(baseURL + '/#site-editor');
+  await expect(page.getByTestId('open-site')).toBeVisible();
+  // Reproduce the shell stacking context without requiring login or a live node.
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML('beforeend', `
+      <div class="md-app md-app-side-drawer" style="position:fixed;inset:0;height:100%">
+        <aside class="md-app-drawer md-drawer md-persistent-mini md-theme-default md-permanent-full md-active">
+          <button data-testid="drawer-sites" style="margin-top:390px;width:180px;height:40px">My sites</button>
+        </aside>
+        <div class="md-overlay md-active" data-testid="drawer-overlay"></div>
+      </div>`);
+  });
+  const button = page.getByTestId('drawer-sites');
+  await expect(page.getByTestId('drawer-overlay')).toBeInViewport();
+  await button.click({timeout: 3000});
+  await expect(button).toBeFocused();
+});

@@ -13,7 +13,7 @@ export default {
     return {
       sites: [], offset: 0, total: 0, pageSize, site: null, document: null,
       themeId: '', revision: 0, saved: null, selected: 0, images: {}, section: null,
-      preview: false, confirming: false, status: '', error: '', busy: false,
+      query: '', browsing: false, autoSlug: false, preview: false, confirming: false, status: '', error: '', busy: false,
       queueId: null, timer: null, accept: imageTypes.join(',')
     };
   },
@@ -32,6 +32,14 @@ export default {
     },
     included() {
       return this.document.pages.filter(page => page.include);
+    },
+    results() {
+      const term = this.query.trim().toLowerCase();
+      if (!term) return this.groups;
+      return this.groups.map(group => ({
+        ...group, pages: group.pages.filter(item =>
+          [group.title, item.title, item.slug].some(value => value.toLowerCase().includes(term)))
+      })).filter(group => group.pages.length);
     },
     groups() {
       return [{slug: '', title: this.t('standalone')}, ...this.document.sections].map(section => ({
@@ -103,6 +111,7 @@ export default {
       return this.perform(async () => {
         const {document, revision} = await this.request(site, 'load');
         this.site = site;
+        this.query = '';
         this.themeId = '';
         this.document = document;
         this.saved = cloneDeep(document);
@@ -113,13 +122,40 @@ export default {
     back() {
       if (!this.mayLeave()) return;
       clearTimeout(this.timer);
+      this.confirming = false;
       this.queueId = this.document = this.site = this.section = null;
       this.images = {};
       this.listSites(this.offset);
     },
+    revealCurrent(focus = false) {
+      this.$nextTick(() => {
+        const list = this.$refs.list;
+        if (!list || !list.clientHeight) return;
+        const row = list.querySelector('[aria-current]');
+        if (row && (row.offsetTop < list.scrollTop ||
+            row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight)) {
+          list.scrollTop = row.offsetTop - (list.clientHeight - row.offsetHeight) / 2;
+        }
+        if (focus && (row || this.$refs.search)) (row || this.$refs.search).focus({preventScroll: true});
+      });
+    },
+    toggleList() {
+      this.browsing = !this.browsing;
+      this.$el.scrollIntoView({block: 'start'});
+      if (this.browsing) this.revealCurrent(true);
+      else this.$nextTick(() => this.$refs.heading.focus({preventScroll: true}));
+    },
     select(index) {
       this.selected = index;
       this.preview = this.confirming = false;
+      this.browsing = this.autoSlug = false;
+      this.$nextTick(() => {
+        if (this.$refs.options) this.$refs.options.open = false;
+        if (this.$refs.theme) this.$refs.theme.open = false;
+        this.$el.scrollIntoView({block: 'start'});
+        if (this.$refs.heading) this.$refs.heading.focus({preventScroll: true});
+      });
+      this.revealCurrent();
       if (!this.page) return;
       const images = this.images;
       for (const item of [...this.page.blocks, ...this.page.gallery, {contentId: this.page.coverContentId}]) {
@@ -161,17 +197,40 @@ export default {
       this.$set(pages, this.selected, other);
       this.$set(pages, target, current);
       this.selected = target;
+      this.revealCurrent();
+    },
+    suggestSlug(title) {
+      if (!this.autoSlug) return;
+      const base = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 76).replace(/^-|-$/g, '');
+      const slug = base === 'index' || base.startsWith('section-') ? 'p-' + base : base;
+      let candidate = slug;
+      for (let i = 2; slug && this.document.pages.some(p => p !== this.page && p.slug === candidate); i++) {
+        candidate = slug.slice(0, 76).replace(/-$/, '') + '-' + i;
+      }
+      this.page.slug = candidate;
     },
     createPage() {
+      this.query = '';
       this.document.pages.push({title: '', slug: '', section: '', include: false,
         blocks: [{type: 'text', text: ''}], gallery: []});
       this.select(this.document.pages.length - 1);
-      this.$nextTick(() => this.$refs.pageTitle.focus());
+      this.autoSlug = true;
+      this.$nextTick(() => {
+        this.$refs.options.open = true;
+        this.$refs.pageTitle.focus({preventScroll: true});
+      });
     },
     removePage() {
       if (!window.confirm(this.t('removePageConfirm'))) return;
-      this.document.pages.splice(this.selected, 1);
-      this.select(0);
+      const pages = this.document.pages;
+      pages.splice(this.selected, 1);
+      const next = Math.max(0, Math.min(this.selected, pages.length - 1));
+      if (!pages.length || !this.results.some(group => group.pages.includes(pages[next]))) this.query = '';
+      this.select(next);
+    },
+    startSection(group) {
+      this.section = group ? {slug: group.slug, title: group.title, editing: true} : {title: '', slug: ''};
+      this.$nextTick(() => this.$refs.sectionTitle.focus());
     },
     saveSection() {
       const {title, slug, editing} = this.section;
@@ -183,43 +242,51 @@ export default {
       if (editing) this.document.sections.find(section => section.slug === slug).title = title;
       else this.document.sections.push({title, slug});
       this.section = null;
+      this.revealCurrent(true);
       this.error = '';
     },
     editArticle(field, value) {
       if (!this.page.article) this.$set(this.page, 'article', {date: '', summary: '', tags: []});
       this.page.article[field] = field === 'tags' ? value.split('\n') : value;
     },
+    invalidPage(index, field, message) {
+      this.error = this.t(message);
+      this.select(index);
+      this.$nextTick(() => {
+        const input = this.$refs[field];
+        const panel = input.closest('details');
+        if (panel) panel.open = true;
+        input.focus();
+        input.scrollIntoView({block: 'center'});
+      });
+    },
     save() {
-      return this.perform(async () => {
-        const seen = new Set();
-        for (const [index, page] of this.document.pages.entries()) {
-          if (!page.title.trim() || !slugPattern.test(page.slug) || seen.has(page.slug) ||
-              page.slug === 'index' || page.slug.startsWith('section-')) {
-            this.error = this.t('pageError');
-            this.select(index);
-            this.$nextTick(() => this.$refs.error.focus());
-            return;
-          }
-          const article = page.article;
-          if (article) {
-            const tags = article.tags.map(tag => tag.trim()).filter(Boolean);
-            if (tags.length > 20 || tags.some(tag => tag.length > 60)) {
-              this.error = this.t('tagsError');
-              this.select(index);
-              this.$nextTick(() => this.$refs.error.focus());
-              return;
-            }
-            if (!article.date.trim() && !article.summary.trim() && !tags.length) this.$delete(page, 'article');
-            else article.tags = tags;
-          }
-          seen.add(page.slug);
+      if (this.busy || this.section || this.queueId) return;
+      const seen = new Set();
+      for (const [index, page] of this.document.pages.entries()) {
+        if (!page.title.trim() || !slugPattern.test(page.slug) || seen.has(page.slug) ||
+            page.slug === 'index' || page.slug.startsWith('section-')) {
+          return this.invalidPage(index, page.title.trim() ? 'slug' : 'pageTitle', 'pageError');
         }
+        const article = page.article;
+        if (article) {
+          const tags = article.tags.map(tag => tag.trim()).filter(Boolean);
+          if (tags.length > 20 || tags.some(tag => tag.length > 60)) {
+            return this.invalidPage(index, 'tags', 'tagsError');
+          }
+          if (!article.date.trim() && !article.summary.trim() && !tags.length) this.$delete(page, 'article');
+          else article.tags = tags;
+        }
+        seen.add(page.slug);
+      }
+      return this.perform(async () => {
         const {document, revision} = await this.request(this.site, 'save', {
           revision: this.revision, document: this.document
         });
         this.document = document;
         this.revision = revision;
         this.saved = cloneDeep(document);
+        this.autoSlug = false;
         this.status = this.t('saved');
       }, 'saveError');
     },
@@ -258,6 +325,13 @@ export default {
     move(index, delta) {
       const gallery = this.page.gallery;
       gallery.splice(index + delta, 0, gallery.splice(index, 1)[0]);
+    },
+    reviewPublication() {
+      this.confirming = true;
+      this.$nextTick(() => {
+        this.$el.scrollIntoView({block: 'start'});
+        this.$refs.review.focus({preventScroll: true});
+      });
     },
     publish() {
       if (!this.revision || this.busy || this.dirty || this.queueId || !this.confirming) return;
