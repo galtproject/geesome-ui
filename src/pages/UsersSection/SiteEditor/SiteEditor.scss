@@ -44,6 +44,11 @@
   .se-mobile { display: none; }
   section ul { max-height: 24vh; overflow: auto; padding-left: 22px; }
   section details { margin-bottom: 12px; }
+  .se-indexing {
+    label { cursor: pointer; min-height: 36px; width: fit-content; }
+    input { flex: none; margin: 0; }
+    p { margin: 0 0 16px 26px; color: #cec9d7; }
+  }
   aside { position: sticky; top: 92px; gap: 6px; max-height: max(340px, calc(100vh - 270px)); }
   aside > * { flex-shrink: 0; }
   aside > button { align-self: flex-start; }

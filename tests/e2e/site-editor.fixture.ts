@@ -21,6 +21,13 @@ export function mountSiteFixture() {
         return {total: 1, list: [{id: 42, userId: 7, entityType: 'group', entityId: '23', title: 'Studio', name: 'studio'}]};
       }
       if (path === 'user/get-operation-queue/77') {
+        if (sessionStorage.getItem('waiting-job')) {
+          sessionStorage.removeItem('waiting-job');
+          return {isWaiting: true, asyncOperation: null};
+        }
+        if (sessionStorage.getItem('failed-job')) {
+          return {asyncOperation: {inProcess: false, errorMessage: 'Failed', output: {storageId: 'stale'}}};
+        }
         if (sessionStorage.getItem('closed-queue')) {
           return {isWaiting: false, asyncOperation: null};
         }
@@ -30,7 +37,7 @@ export function mountSiteFixture() {
         {revision: 0, document: {pages: [], sections: []}};
       const prefix = 'render/static-site-generator/editor/42/';
       if (path === prefix + 'load') {
-        return saved;
+        return sessionStorage.getItem('legacy') ? saved : {...saved, allowSearchIndexing: false};
       }
       if (data.revision !== saved.revision) {
         throw {code: 'site_editor_revision_changed'};

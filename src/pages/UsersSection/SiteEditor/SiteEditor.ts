@@ -14,6 +14,7 @@ export default {
       sites: [], offset: 0, total: 0, pageSize, site: null, document: null,
       themeId: '', revision: 0, saved: null, selected: 0, images: {}, section: null,
       query: '', browsing: false, autoSlug: false, preview: false, confirming: false, status: '', error: '', busy: false,
+      publishedIndexing: null, reviewIndexing: null,
       queueId: null, timer: null, accept: imageTypes.join(',')
     };
   },
@@ -109,7 +110,8 @@ export default {
     },
     open(site) {
       return this.perform(async () => {
-        const {document, revision} = await this.request(site, 'load');
+        const {document, revision, allowSearchIndexing} = await this.request(site, 'load');
+        this.publishedIndexing = typeof allowSearchIndexing === 'boolean' ? allowSearchIndexing : null;
         this.site = site;
         this.query = '';
         this.themeId = '';
@@ -123,6 +125,7 @@ export default {
       if (!this.mayLeave()) return;
       clearTimeout(this.timer);
       this.confirming = false;
+      this.reviewIndexing = this.publishedIndexing = null;
       this.queueId = this.document = this.site = this.section = null;
       this.images = {};
       this.listSites(this.offset);
@@ -327,6 +330,7 @@ export default {
       gallery.splice(index + delta, 0, gallery.splice(index, 1)[0]);
     },
     reviewPublication() {
+      this.reviewIndexing = this.publishedIndexing;
       this.confirming = true;
       this.$nextTick(() => {
         this.$el.scrollIntoView({block: 'start'});
@@ -337,7 +341,9 @@ export default {
       if (!this.revision || this.busy || this.dirty || this.queueId || !this.confirming) return;
       this.confirming = false;
       return this.perform(async () => {
-        const job = await this.request(this.site, 'publish', {revision: this.revision});
+        const changes = this.reviewIndexing === this.publishedIndexing ? {} : {allowSearchIndexing: this.reviewIndexing};
+        const job = await this.request(this.site, 'publish', {revision: this.revision, ...changes});
+        if (!job.id) throw new Error('Missing publication job');
         this.queueId = job.id;
       }, 'publishError').then(() => {
         if (this.queueId) return this.perform(this.poll, 'pollError');
@@ -349,17 +355,19 @@ export default {
       const queue = await this.$geesome.postRequest('user/get-operation-queue/' + id, {});
       if (this._isDestroyed || this.queueId !== id) return;
       const op = queue.asyncOperation;
-      if ((!op && queue.isWaiting !== false) || (op && op.inProcess)) {
+      if ((!op && queue.isWaiting === true) || (op && op.inProcess && !op.errorMessage)) {
         this.timer = setTimeout(() => this.perform(this.poll, 'pollError'), 2000);
         return;
       }
       this.queueId = null;
-      if (!op || op.errorMessage || !op.output) {
+      const result = op && !op.cancel && !op.errorType && !op.errorMessage && op.inProcess === false &&
+        (typeof op.output === 'string' ? JSON.parse(op.output) : op.output);
+      if (!result || !result.storageId) {
         this.status = '';
         this.error = this.t('publishError');
         return;
       }
-      const result = typeof op.output === 'string' ? JSON.parse(op.output) : op.output;
+      this.publishedIndexing = this.reviewIndexing;
       this.site.link = await this.$geesome.getContentLink(result.storageId) + '/';
       this.status = this.t('published');
     }
