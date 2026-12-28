@@ -342,3 +342,66 @@ test('mobile full drawer receives clicks above the overlay', async ({page, baseU
   await button.click({timeout: 3000});
   await expect(button).toBeFocused();
 });
+
+for (const width of [375, 1280]) {
+  test('review indexing only at publication at ' + width, async ({page, baseURL}) => {
+    const field = name => page.getByTestId(name);
+    const checkbox = field('search-indexing');
+    const requests = () => page.evaluate(() => window.__SITE_EDITOR__.filter(c => c.path.endsWith('/publish')).map(c => c.data));
+    await page.setViewportSize({width, height: width === 375 ? 667 : 800});
+    await page.goto(baseURL + '/#site-editor');
+    await page.evaluate(() => sessionStorage.setItem('editor-draft', JSON.stringify({
+      revision: 1, document: {pages: [], sections: []}
+    })));
+    await field('open-site').click();
+    await field('publish').click();
+    await expect(checkbox).toHaveAccessibleName('Allow search engines to index this site');
+    await expect(checkbox).toHaveAccessibleDescription(/Anyone with the link/);
+    await expect(checkbox).not.toBeChecked();
+    await page.keyboard.press('Tab');
+    await expect(checkbox).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(checkbox).toBeChecked();
+    await field('cancel-publish').click();
+    await expect(field('publish')).toBeFocused();
+    expect(await requests()).toEqual([]);
+    await field('publish').click();
+    await expect(checkbox).not.toBeChecked();
+    await checkbox.check();
+    await page.evaluate(() => sessionStorage.setItem('failed-job', '1'));
+    await field('confirm-publish').click();
+    await expect(field('editor-error')).toContainText('Publication failed');
+    await expect(field('editor-status')).not.toContainText('Site published');
+    await page.evaluate(() => {
+      sessionStorage.removeItem('failed-job');
+      sessionStorage.setItem('waiting-job', '1');
+    });
+    await field('publish').click();
+    await expect(checkbox).not.toBeChecked();
+    await checkbox.check();
+    await field('confirm-publish').click();
+    await expect(field('publish')).toBeDisabled();
+    await expect(field('editor-status')).not.toContainText('Site published');
+    await expect(field('editor-status')).toContainText('Site published');
+    await field('publish').click();
+    await expect(checkbox).toBeChecked();
+    await assertImagesLoaded(page);
+    await assertNoHorizontalOverflow(page);
+    await captureScreenshot(page, dir, 'indexing-' + width + '.png');
+    await checkbox.uncheck();
+    await field('confirm-publish').click();
+    await expect(field('editor-status')).toContainText('Site published');
+    await field('publish').click();
+    await expect(checkbox).not.toBeChecked();
+    await checkbox.check();
+    await field('back-sites').click();
+    await page.evaluate(() => sessionStorage.setItem('legacy', '1'));
+    await field('open-site').click();
+    await field('publish').click();
+    await expect(checkbox).toHaveCount(0);
+    await field('confirm-publish').click();
+    await expect(field('editor-status')).toContainText('Site published');
+    expect(await requests()).toEqual([true, true, false].map(allowSearchIndexing =>
+      ({revision: 1, allowSearchIndexing})).concat([{revision: 1}]));
+  });
+}

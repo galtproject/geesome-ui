@@ -48,6 +48,13 @@ module.exports = `
       <summary data-testid="publication-pages">{{t('pages')}} · {{included.length}}</summary>
       <ul><li v-for="item in included" :key="item.slug">{{item.title}} · /{{item.slug}}.html</li></ul>
     </details>
+    <div v-if="publishedIndexing !== null" class="se-indexing">
+      <label class="se-check">
+        <input type="checkbox" v-model="reviewIndexing" data-testid="search-indexing" aria-describedby="se-indexing-hint">
+        {{t('searchIndexing')}}
+      </label>
+      <p class="se-note" id="se-indexing-hint">{{t('searchIndexingHint')}}</p>
+    </div>
     <button class="se-primary" data-testid="confirm-publish" @click="publish">{{t('publish')}}</button>
     <button data-testid="cancel-publish" @click="confirming = false; $nextTick(() => $refs.publish.focus())">{{t('cancel')}}</button>
   </section>

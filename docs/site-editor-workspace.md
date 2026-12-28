@@ -27,3 +27,15 @@ Suggest a unique slug for new pages with ASCII letters or numbers until manually
 The first browser pass exposed lost focus during validation. Validate before disabling the editor for the save request. Keep the section form visible across the mobile breakpoint, clear a filter that hides the next page after deletion, and reset confirmation when leaving for My sites so that reload errors stay actionable. The active mobile drawer now stacks above the overlay even when it uses the full variant.
 
 Run `npm run test:e2e:screens -- --site-editor` with Node 18. Check the paired sites, workspace, navigation, editor, preview, article, gallery, theme and publication captures under `.agent/tasks/site-editor/screenshots`. The 390×844 drawer test simulates the shell classes. It does not exercise authentication or live routing.
+
+## Search indexing at publication
+
+The review shows a checkbox only when editor load supplies a boolean
+`allowSearchIndexing`. It belongs to the site, outside the draft. Cancel or
+leave the review to discard the choice. Confirm sends a changed value with
+the saved revision. A successful queue result establishes the next default.
+Disabling indexing leaves the site public to anyone with its link.
+
+Compare the publication and indexing screenshot pairs for the expanded page
+list and the checked state. The browser fixture also covers keyboard control,
+failed publication, retry, opt-out and an older server without the field.
