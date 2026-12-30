@@ -7,6 +7,11 @@ const slugPattern = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const pageSize = 20;
 const rangeSize = 100;
 const legacyLimit = 100;
+const editorErrors = new Set([
+  'site_editor_revision_changed', 'site_editor_unmanaged_composition', 'site_editor_site_unavailable',
+  'site_editor_image_unavailable', 'site_editor_too_large', 'site_editor_too_many_pages',
+  'site_editor_publication_in_progress', 'site_editor_theme_invalid', 'site_editor_theme_unavailable'
+]);
 
 const PageRanges = {
   props: ['count', 'offset', 'name'],
@@ -132,10 +137,9 @@ export default {
     message(error, fallback) {
       const detail = (error && error.response && error.response.data) || error;
       const code = detail && (detail.code || detail.message || detail);
-      const keys = ['site_editor_revision_changed', 'site_editor_unmanaged_composition',
-        'site_editor_site_unavailable', 'site_editor_image_unavailable', 'site_editor_too_large',
-        'site_editor_theme_invalid', 'site_editor_theme_unavailable'];
-      return this.t(keys.find(key => String(code).includes(key)) || fallback);
+      // Queue errors use spaces where the HTTP problem code uses underscores.
+      const key = typeof code === 'string' ? code.trim().toLowerCase().replace(/ +/g, '_') : '';
+      return this.t(editorErrors.has(key) ? key : fallback);
     },
     async perform(action, fallback) {
       if (this.busy) return;
@@ -468,7 +472,7 @@ export default {
         (typeof op.output === 'string' ? JSON.parse(op.output) : op.output);
       if (!result || !result.storageId) {
         this.status = '';
-        this.error = this.t('publishError');
+        this.error = this.message(op && (op.errorMessage || op.errorType), 'publishError');
         return;
       }
       this.publishedIndexing = this.reviewIndexing;

@@ -25,8 +25,9 @@ export function mountSiteFixture() {
           sessionStorage.removeItem('waiting-job');
           return {isWaiting: true, asyncOperation: null};
         }
-        if (sessionStorage.getItem('failed-job')) {
-          return {asyncOperation: {inProcess: false, errorMessage: 'Failed', output: {storageId: 'stale'}}};
+        const errorMessage = sessionStorage.getItem('failed-job');
+        if (errorMessage) {
+          return {asyncOperation: {inProcess: false, errorMessage, output: {storageId: 'stale'}}};
         }
         if (sessionStorage.getItem('closed-queue')) {
           return {isWaiting: false, asyncOperation: null};
@@ -41,6 +42,11 @@ export function mountSiteFixture() {
       }
       if (data.revision !== saved.revision) {
         throw {code: 'site_editor_revision_changed'};
+      }
+      const problem = sessionStorage.getItem('editor-problem');
+      if (problem) {
+        sessionStorage.removeItem('editor-problem');
+        throw JSON.parse(problem);
       }
       if (path === prefix + 'save') {
         if (sessionStorage.getItem('fail-save')) {

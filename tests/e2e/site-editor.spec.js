@@ -544,3 +544,58 @@ test('create again after removing the only unsaved page', async ({page, baseURL}
   await expect(field('save-draft')).toBeDisabled();
   await expect(field('page-title')).toHaveValue('Keep');
 });
+
+test('show safe recovery guidance for draft limits, publication conflicts and failed jobs', async ({page, baseURL}) => {
+  const field = name => page.getByTestId(name);
+  const problem = (status, code) => page.evaluate(data =>
+    sessionStorage.setItem('editor-problem', JSON.stringify(data)), {status, code, detail: 'private detail'});
+  const publish = async () => {
+    await field('publish').click();
+    await field('confirm-publish').click();
+  };
+  await page.goto(baseURL + '/#site-editor');
+  await seedPortfolio(page, 1, 10000);
+  await field('open-site').click();
+  await field('page-title').fill('Revised print');
+  for (const [code, message] of [
+    ['site_editor_too_many_pages', 'page limit'],
+    ['site_editor_too_large', 'size limit']
+  ]) {
+    await problem(413, code);
+    await field('save-draft').click();
+    await expect(field('editor-error')).toContainText(message);
+    await expect(field('editor-error')).not.toContainText('private detail');
+    await expect(field('page-title')).toHaveValue('Revised print');
+    await expect(field('save-draft')).toBeEnabled();
+  }
+  await field('save-draft').click();
+  await problem(409, 'site_editor_publication_in_progress');
+  await publish();
+  await expect(field('editor-error')).toContainText('Another publication is in progress');
+  await expect(field('editor-error')).not.toContainText('private detail');
+  for (const width of [375, 1280]) {
+    await page.setViewportSize({width, height: width === 375 ? 667 : 800});
+    await expect(field('editor-error')).toBeInViewport({ratio: 1});
+    await assertNoHorizontalOverflow(page);
+    await assertImagesLoaded(page);
+    await captureScreenshot(page, dir, 'publication-conflict-' + width + '.png', {preserveScroll: true});
+  }
+  for (const [error, message] of [
+    ['site editor theme invalid', 'This template cannot be used'],
+    ['site editor revision changed', 'draft changed elsewhere'],
+    ['site editor image unavailable', 'An image is unavailable'],
+    ['site_editor_too_large', 'size limit'],
+    ['private detail site_editor_revision_changed', 'Publication failed']
+  ]) {
+    await page.evaluate(value => sessionStorage.setItem('failed-job', value), error);
+    await publish();
+    await expect(field('editor-error')).toContainText(message);
+    await expect(field('editor-error')).not.toContainText('private detail');
+    await expect(field('editor-status')).not.toContainText('Site published');
+    await expect(field('publish')).toBeEnabled();
+    await assertNoHorizontalOverflow(page);
+  }
+  await page.evaluate(() => sessionStorage.removeItem('failed-job'));
+  await publish();
+  await expect(field('editor-status')).toContainText('Site published');
+});

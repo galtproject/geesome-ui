@@ -114,7 +114,9 @@
     "site_editor_unmanaged_composition": "This site already uses a custom directory. Editing is unavailable to protect its files.",
     "site_editor_site_unavailable": "Only your own public, local and unencrypted group sites support page editing.",
     "site_editor_image_unavailable": "An image is unavailable. Remove it or upload an image from your own files.",
-    "site_editor_too_large": "This site exceeds the size limit. Reduce the number or size of images."
+    "site_editor_publication_in_progress": "Another publication is in progress. Wait for it to finish before publishing again.",
+    "site_editor_too_many_pages": "This site exceeds the page limit. Remove pages from the draft and save again.",
+    "site_editor_too_large": "This site exceeds the size limit. Reduce the amount of page content or the number or size of images."
   },
   "main_page": {
     "file": "Upload file"
