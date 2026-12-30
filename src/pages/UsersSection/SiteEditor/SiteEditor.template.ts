@@ -46,7 +46,8 @@ module.exports = `
     <p v-else class="se-error" data-testid="empty-publication">{{t('emptyPublication')}}</p>
     <details v-if="included.length">
       <summary data-testid="publication-pages">{{t('pages')}} · {{included.length}}</summary>
-      <ul><li v-for="item in included" :key="item.slug">{{item.title}} · /{{item.slug}}.html</li></ul>
+      <page-ranges name="review" :count="included.length" :offset="reviewOffset" @change="changeReview"></page-ranges>
+      <ul ref="reviewList"><li data-testid="review-item" v-for="item in included.slice(reviewOffset, reviewOffset+rangeSize)" :key="item.slug">{{item.title}} · /{{item.slug}}.html</li></ul>
     </details>
     <div v-if="publishedIndexing !== null" class="se-indexing">
       <label class="se-check">
@@ -78,7 +79,7 @@ module.exports = `
     <aside>
       <div class="se-row">
         <h2>{{t('pages')}} · {{document.pages.length}}</h2>
-        <button data-testid="new-page" :disabled="!!section || document.pages.length >= 100" @click="createPage">+ {{t('newPage')}}</button>
+        <button data-testid="new-page" :disabled="!!section || document.pages.length >= maxPages" @click="createPage">+ {{t('newPage')}}</button>
       </div>
       <button v-if="!section" class="se-link" data-testid="new-section" :disabled="document.sections.length >= 30" @click="startSection()">+ {{t('newSection')}}</button>
       <form v-else @submit.prevent="saveSection" class="se-stack">
@@ -89,12 +90,13 @@ module.exports = `
           <button type="button" data-testid="cancel-section" @click="section = null; error = ''; revealCurrent(true)">{{t('cancel')}}</button>
         </div>
       </form>
-      <input v-if="page" type="search" ref="search" data-testid="page-search" :aria-label="t('search')" :placeholder="t('search')" v-model="query" @input="revealCurrent()">
+      <input v-if="page" type="search" ref="search" data-testid="page-search" :aria-label="t('search')" :placeholder="t('search')" v-model="query" @input="listOffset = null; revealCurrent()">
+      <page-ranges name="list" :count="resultCount" :offset="rangeStart" @change="changeRange"></page-ranges>
       <div class="se-list" ref="list">
         <p v-if="!results.length" role="status">{{t('noResults')}}</p>
-        <nav v-for="group in results" :key="group.slug" v-if="group.slug || group.pages.length">
+        <nav v-for="group in visibleGroups" :key="group.slug">
           <div class="se-row">
-            <strong>{{group.title}} · {{group.pages.length}}</strong>
+            <strong>{{group.title}} · {{group.count}}</strong>
             <button class="se-link" data-testid="rename-section" v-if="group.slug" :disabled="!!section" @click="startSection(group)">{{t('rename')}}</button>
           </div>
           <button v-for="item in group.pages" :disabled="!!section" class="se-item" data-testid="page-item" :aria-current="item === page ? 'page' : null" @click="select(document.pages.indexOf(item))">
@@ -126,7 +128,7 @@ module.exports = `
         <div class="se-pair">
           <label>{{t('title')}}<input ref="pageTitle" data-testid="page-title" maxlength="160" v-model="page.title" @input="suggestSlug($event.target.value)"></label>
           <label>{{t('section')}}
-            <select data-testid="page-section" v-model="page.section" @change="revealCurrent()">
+            <select data-testid="page-section" v-model="page.section" @change="listOffset = null; revealCurrent()">
               <option v-for="group in groups" :value="group.slug">{{group.title}}</option>
             </select>
           </label>

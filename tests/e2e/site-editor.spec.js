@@ -405,3 +405,197 @@ for (const width of [375, 1280]) {
       ({revision: 1, allowSearchIndexing})).concat([{revision: 1}]));
   });
 }
+
+async function seedPortfolio(page, count, maxPages) {
+  await page.evaluate(({count, maxPages}) => {
+    const sections = Array.from({length: 30}, (_, i) => ({title: 'Collection ' + i, slug: 'set-' + i}));
+    const pages = Array.from({length: count}, (_, i) => ({
+      title: 'Print ' + (i + 1), slug: 'print-' + (i + 1), include: true,
+      section: i < count / 2 ? 'set-0' : 'set-1',
+      blocks: [{type: 'text', text: 'Original'}], gallery: []
+    }));
+    sessionStorage.setItem('editor-draft', JSON.stringify({revision: 2, maxPages, document: {sections, pages}}));
+  }, {count, maxPages});
+}
+
+test('older nodes retain the 100 page limit', async ({page, baseURL}) => {
+  await page.goto(baseURL + '/#site-editor');
+  await seedPortfolio(page, 100);
+  await page.getByTestId('open-site').click();
+  await page.getByTestId('toggle-pages').click();
+  await expect(page.getByTestId('new-page')).toBeDisabled();
+});
+
+for (const width of [375, 1280]) {
+  test('browse, revise and review 10000 pages at ' + width, async ({page, baseURL}) => {
+    const field = name => page.getByTestId(name);
+    const browse = async () => {
+      if (width === 375) await field('toggle-pages').click();
+    };
+    const shot = async name => {
+      await page.mouse.move(1, 1);
+      await assertImagesLoaded(page);
+      await assertNoHorizontalOverflow(page);
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+      await captureScreenshot(page, dir, '10k-' + name + '-' + width + '.png', {preserveScroll: true});
+    };
+    await page.setViewportSize({width, height: width === 375 ? 667 : 800});
+    await page.goto(baseURL + '/#site-editor');
+    await seedPortfolio(page, 10000, 10000);
+    await field('open-site').click();
+    await browse();
+    await expect(field('new-page')).toBeDisabled();
+    await expect(field('new-section')).toBeDisabled();
+    const rows = field('page-item');
+    await expect(rows).toHaveCount(100);
+    await field('list-next').click();
+    await expect(rows.first()).toContainText('Print 101');
+    await field('list-previous').click();
+    await field('list-range').selectOption('9900');
+    await expect(field('list-next')).toBeDisabled();
+    await rows.last().click();
+    await expect(field('page-title')).toHaveValue('Print 10000');
+    await field('block-text').fill('Revised');
+    await expect(field('save-draft')).toBeEnabled();
+    await browse();
+    await expect(rows.last()).toHaveAttribute('aria-current', 'page');
+    await expect(rows.last()).toBeInViewport({ratio: 1});
+    await shot('navigation');
+    await field('page-search').fill('Collection 1');
+    await expect(rows.last()).toBeInViewport({ratio: 1});
+    await field('page-search').fill('Collection 0');
+    await expect(rows).toHaveCount(100);
+    await rows.first().click();
+    await field('page-title').fill('New print');
+    await browse();
+    await field('page-search').fill('print-10000');
+    await expect(rows).toHaveCount(1);
+    await rows.first().click();
+    await expect(field('block-text')).toHaveValue('Revised');
+    await field('block-text').fill('Original');
+    await expect(field('save-draft')).toBeEnabled();
+    await browse();
+    await field('page-search').fill('');
+    await expect(field('list-range')).toHaveValue('9900');
+    await expect(rows.last()).toBeInViewport();
+    await field('page-search').fill('New print');
+    await rows.first().click();
+    await field('page-title').fill('Print 1');
+    await expect(field('save-draft')).toBeDisabled();
+    await field('block-text').fill('First');
+    await browse();
+    await field('page-search').fill('print-10000');
+    await rows.first().click();
+    await field('page-settings').click();
+    await field('page-up').click();
+    await expect(field('page-title')).toHaveValue('Print 10000');
+    await field('page-down').click();
+    await expect(field('page-down')).toBeDisabled();
+    await field('page-up').click();
+    await field('block-text').fill('Last');
+    await field('preview').click();
+    await expect(field('local-preview')).toContainText('Last');
+    await page.evaluate(() => sessionStorage.setItem('fail-save', 'once'));
+    await field('save-draft').click();
+    await expect(field('editor-error')).toContainText('try again');
+    await expect(field('save-draft')).toBeEnabled();
+    await field('save-draft').click();
+    await expect(field('save-draft')).toBeDisabled();
+    expect(await page.evaluate(() => {
+      const {pages} = JSON.parse(sessionStorage.getItem('editor-draft')).document;
+      return [pages.length, pages[0].blocks[0].text, pages[9998].slug, pages[9998].blocks[0].text];
+    })).toEqual([10000, 'First', 'print-10000', 'Last']);
+    await field('publish').click();
+    await field('publication-pages').click();
+    await expect(field('review-item')).toHaveCount(100);
+    await field('review-range').selectOption('9900');
+    await expect(field('review-item').last()).toContainText('/print-9999.html');
+    await expect(field('confirm-publish')).toBeInViewport({ratio: 1});
+    await shot('review');
+    await field('cancel-publish').click();
+    await field('preview').click();
+    page.once('dialog', dialog => dialog.accept());
+    await field('remove-page').click();
+    await browse();
+    await expect(field('new-page')).toBeEnabled();
+    await field('new-page').click();
+    await field('page-title').fill('Replacement');
+    await browse();
+    await expect(field('new-page')).toBeDisabled();
+    await expect(field('page-item').first()).toHaveAttribute('aria-current', 'page');
+  });
+}
+
+test('create again after removing the only unsaved page', async ({page, baseURL}) => {
+  const field = name => page.getByTestId(name);
+  await page.goto(baseURL + '/#site-editor');
+  await field('open-site').click();
+  await field('new-page').click();
+  await field('page-title').fill('Discard');
+  page.once('dialog', dialog => dialog.accept());
+  await field('remove-page').click();
+  await expect(field('page-title')).toHaveCount(0);
+  await expect(field('save-draft')).toBeDisabled();
+  await field('new-page').click();
+  await expect(field('page-title')).toBeFocused();
+  await field('page-title').fill('Keep');
+  await expect(field('page-slug')).toHaveValue('keep');
+  await field('save-draft').click();
+  await expect(field('save-draft')).toBeDisabled();
+  await expect(field('page-title')).toHaveValue('Keep');
+});
+
+test('show safe recovery guidance for draft limits, publication conflicts and failed jobs', async ({page, baseURL}) => {
+  const field = name => page.getByTestId(name);
+  const problem = (status, code) => page.evaluate(data =>
+    sessionStorage.setItem('editor-problem', JSON.stringify(data)), {status, code, detail: 'private detail'});
+  const publish = async () => {
+    await field('publish').click();
+    await field('confirm-publish').click();
+  };
+  await page.goto(baseURL + '/#site-editor');
+  await seedPortfolio(page, 1, 10000);
+  await field('open-site').click();
+  await field('page-title').fill('Revised print');
+  for (const [code, message] of [
+    ['site_editor_too_many_pages', 'page limit'],
+    ['site_editor_too_large', 'size limit']
+  ]) {
+    await problem(413, code);
+    await field('save-draft').click();
+    await expect(field('editor-error')).toContainText(message);
+    await expect(field('editor-error')).not.toContainText('private detail');
+    await expect(field('page-title')).toHaveValue('Revised print');
+    await expect(field('save-draft')).toBeEnabled();
+  }
+  await field('save-draft').click();
+  await problem(409, 'site_editor_publication_in_progress');
+  await publish();
+  await expect(field('editor-error')).toContainText('Another publication is in progress');
+  await expect(field('editor-error')).not.toContainText('private detail');
+  for (const width of [375, 1280]) {
+    await page.setViewportSize({width, height: width === 375 ? 667 : 800});
+    await expect(field('editor-error')).toBeInViewport({ratio: 1});
+    await assertNoHorizontalOverflow(page);
+    await assertImagesLoaded(page);
+    await captureScreenshot(page, dir, 'publication-conflict-' + width + '.png', {preserveScroll: true});
+  }
+  for (const [error, message] of [
+    ['site editor theme invalid', 'This template cannot be used'],
+    ['site editor revision changed', 'draft changed elsewhere'],
+    ['site editor image unavailable', 'An image is unavailable'],
+    ['site_editor_too_large', 'size limit'],
+    ['private detail site_editor_revision_changed', 'Publication failed']
+  ]) {
+    await page.evaluate(value => sessionStorage.setItem('failed-job', value), error);
+    await publish();
+    await expect(field('editor-error')).toContainText(message);
+    await expect(field('editor-error')).not.toContainText('private detail');
+    await expect(field('editor-status')).not.toContainText('Site published');
+    await expect(field('publish')).toBeEnabled();
+    await assertNoHorizontalOverflow(page);
+  }
+  await page.evaluate(() => sessionStorage.removeItem('failed-job'));
+  await publish();
+  await expect(field('editor-status')).toContainText('Site published');
+});

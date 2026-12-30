@@ -5,13 +5,41 @@ const cloneDeep = require('lodash/cloneDeep');
 const base = 'render/static-site-generator/';
 const slugPattern = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const pageSize = 20;
+const rangeSize = 100;
+const legacyLimit = 100;
+const editorErrors = new Set([
+  'site_editor_revision_changed', 'site_editor_unmanaged_composition', 'site_editor_site_unavailable',
+  'site_editor_image_unavailable', 'site_editor_too_large', 'site_editor_too_many_pages',
+  'site_editor_publication_in_progress', 'site_editor_theme_invalid', 'site_editor_theme_unavailable'
+]);
+
+const PageRanges = {
+  props: ['count', 'offset', 'name'],
+  data: () => ({rangeSize}),
+  template: `
+    <div class="se-ranges" v-if="count > rangeSize">
+      <button :disabled="!offset" :data-testid="name+'-previous'" :aria-label="$locale.get('site_editor.previous')"
+        @click="$emit('change', offset-rangeSize)">←</button>
+      <select :value="offset" :data-testid="name+'-range'" :aria-label="$locale.get('site_editor.pages')"
+        @change="$emit('change', Number($event.target.value))">
+        <option v-for="i in Math.ceil(count/rangeSize)" :value="(i-1)*rangeSize">
+          {{(i-1)*rangeSize+1}}–{{Math.min(i*rangeSize,count)}} / {{count}}
+        </option>
+      </select>
+      <button :disabled="offset+rangeSize >= count" :data-testid="name+'-next'" :aria-label="$locale.get('site_editor.next')"
+        @click="$emit('change', offset+rangeSize)">→</button>
+    </div>`
+};
+
 const imageTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'];
 
 export default {
+  components: {PageRanges},
   template: require('./SiteEditor.template'),
   data() {
     return {
       sites: [], offset: 0, total: 0, pageSize, site: null, document: null,
+      page: null, maxPages: legacyLimit, listOffset: null, reviewOffset: 0, rangeSize,
       themeId: '', revision: 0, saved: null, selected: 0, images: {}, section: null,
       query: '', browsing: false, autoSlug: false, preview: false, confirming: false, status: '', error: '', busy: false,
       publishedIndexing: null, reviewIndexing: null,
@@ -19,17 +47,27 @@ export default {
     };
   },
   computed: {
-    page() {
-      return this.document && this.document.pages[this.selected];
+    // The frozen array changes on navigation or structural edits only. Keep this
+    // comparison independent of reactive fields on the active page.
+    otherPagesChanged() {
+      const {pages} = this.document;
+      const {selected, saved} = this;
+      return pages.length !== saved.pages.length ||
+        pages.some((item, i) => i !== selected && item !== saved.pages[i] && !isEqual(item, saved.pages[i]));
     },
     siblings() {
-      return this.page ? this.document.pages.filter(item => item.section === this.page.section) : [];
+      if (!this.page) return [];
+      const section = this.page.section;
+      return this.document.pages.filter(item => item.section === section);
     },
     position() {
       return this.siblings.indexOf(this.page);
     },
     dirty() {
-      return this.document && !isEqual(this.saved, this.document);
+      if (!this.document) return false;
+      const {pages, ...metadata} = this.document;
+      return this.otherPagesChanged || !isEqual(metadata, this.saved.metadata) ||
+        (!!this.page && !isEqual(this.page, this.saved.pages[this.selected]));
     },
     included() {
       return this.document.pages.filter(page => page.include);
@@ -43,9 +81,33 @@ export default {
       })).filter(group => group.pages.length);
     },
     groups() {
-      return [{slug: '', title: this.t('standalone')}, ...this.document.sections].map(section => ({
-        ...section, pages: this.document.pages.filter(page => page.section === section.slug)
-      }));
+      const groups = [{slug: '', title: this.t('standalone')}, ...this.document.sections]
+        .map(section => ({...section, pages: []}));
+      const bySlug = new Map(groups.map(group => [group.slug, group]));
+      for (const page of this.document.pages) bySlug.get(page.section)?.pages.push(page);
+      return groups;
+    },
+    resultCount() {
+      return this.results.reduce((sum, group) => sum + group.pages.length, 0);
+    },
+    rangeStart() {
+      if (this.listOffset !== null && this.listOffset < this.resultCount) return this.listOffset;
+      let start = 0;
+      for (const group of this.results) {
+        const index = group.pages.indexOf(this.page);
+        if (index >= 0) return Math.floor((start + index) / rangeSize) * rangeSize;
+        start += group.pages.length;
+      }
+      return 0;
+    },
+    visibleGroups() {
+      let start = this.rangeStart;
+      return this.results.map(group => {
+        const count = group.pages.length;
+        const pages = group.pages.slice(Math.max(0, start), Math.max(0, start + rangeSize));
+        start -= count;
+        return {...group, count, pages};
+      }).filter(group => group.pages.length || (!group.count && group.slug));
     }
   },
   created() {
@@ -75,10 +137,9 @@ export default {
     message(error, fallback) {
       const detail = (error && error.response && error.response.data) || error;
       const code = detail && (detail.code || detail.message || detail);
-      const keys = ['site_editor_revision_changed', 'site_editor_unmanaged_composition',
-        'site_editor_site_unavailable', 'site_editor_image_unavailable', 'site_editor_too_large',
-        'site_editor_theme_invalid', 'site_editor_theme_unavailable'];
-      return this.t(keys.find(key => String(code).includes(key)) || fallback);
+      // Queue errors use spaces where the HTTP problem code uses underscores.
+      const key = typeof code === 'string' ? code.trim().toLowerCase().replace(/ +/g, '_') : '';
+      return this.t(editorErrors.has(key) ? key : fallback);
     },
     async perform(action, fallback) {
       if (this.busy) return;
@@ -110,16 +171,38 @@ export default {
     },
     open(site) {
       return this.perform(async () => {
-        const {document, revision, allowSearchIndexing} = await this.request(site, 'load');
+        const {document, revision, allowSearchIndexing, maxPages} = await this.request(site, 'load');
         this.publishedIndexing = typeof allowSearchIndexing === 'boolean' ? allowSearchIndexing : null;
         this.site = site;
         this.query = '';
         this.themeId = '';
-        this.document = document;
-        this.saved = cloneDeep(document);
+        this.maxPages = Number.isSafeInteger(maxPages) && maxPages > 0 ? Math.min(10000, maxPages) : legacyLimit;
+        this.setDraft(document, 0);
         this.revision = revision;
-        this.select(0);
+        this.showPage();
       }, 'loadError');
+    },
+    setDraft({pages, ...metadata}, index) {
+      // Share untouched rows with the baseline. Vue observes metadata and one
+      // editable clone, never the entire revision or its nested media.
+      this.saved = Object.freeze({pages, metadata});
+      this.document = {...cloneDeep(metadata), pages: Object.freeze(pages)};
+      this.activate(index, pages.slice());
+    },
+    activate(index, pages) {
+      this.selected = index;
+      this.page = pages[index] ? cloneDeep(pages[index]) : null;
+      if (this.page) pages[index] = this.page;
+      this.document.pages = Object.freeze(pages);
+      this.listOffset = null;
+    },
+    changeRange(offset) {
+      this.listOffset = offset;
+      this.$refs.list.scrollTop = 0;
+    },
+    changeReview(offset) {
+      this.reviewOffset = offset;
+      this.$refs.reviewList.scrollTop = 0;
     },
     back() {
       if (!this.mayLeave()) return;
@@ -127,6 +210,7 @@ export default {
       this.confirming = false;
       this.reviewIndexing = this.publishedIndexing = null;
       this.queueId = this.document = this.site = this.section = null;
+      this.page = this.saved = null;
       this.images = {};
       this.listSites(this.offset);
     },
@@ -135,6 +219,7 @@ export default {
         const list = this.$refs.list;
         if (!list || !list.clientHeight) return;
         const row = list.querySelector('[aria-current]');
+        if (!row) list.scrollTop = 0;
         if (row && (row.offsetTop < list.scrollTop ||
             row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight)) {
           list.scrollTop = row.offsetTop - (list.clientHeight - row.offsetHeight) / 2;
@@ -143,13 +228,26 @@ export default {
       });
     },
     toggleList() {
+      this.listOffset = null;
       this.browsing = !this.browsing;
       this.$el.scrollIntoView({block: 'start'});
       if (this.browsing) this.revealCurrent(true);
       else this.$nextTick(() => this.$refs.heading.focus({preventScroll: true}));
     },
+    snapshotPages() {
+      const pages = this.document.pages.slice();
+      if (this.page) {
+        const original = this.saved.pages[this.selected];
+        pages[this.selected] = isEqual(this.page, original) ? original : cloneDeep(this.page);
+      }
+      return pages;
+    },
     select(index) {
-      this.selected = index;
+      if (index !== this.selected) this.activate(index, this.snapshotPages());
+      this.showPage();
+    },
+    showPage() {
+      this.listOffset = null;
       this.preview = this.confirming = false;
       this.browsing = this.autoSlug = false;
       this.$nextTick(() => {
@@ -194,11 +292,13 @@ export default {
     movePage(delta) {
       const other = this.siblings[this.position + delta];
       if (!other) return;
-      const pages = this.document.pages;
+      const pages = this.document.pages.slice();
       const target = pages.indexOf(other);
       const current = this.page;
-      this.$set(pages, this.selected, other);
-      this.$set(pages, target, current);
+      pages[this.selected] = other;
+      pages[target] = current;
+      this.document.pages = Object.freeze(pages);
+      this.listOffset = null;
       this.selected = target;
       this.revealCurrent();
     },
@@ -206,17 +306,22 @@ export default {
       if (!this.autoSlug) return;
       const base = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 76).replace(/^-|-$/g, '');
       const slug = base === 'index' || base.startsWith('section-') ? 'p-' + base : base;
+      const current = this.page;
+      const used = new Set(this.document.pages.filter(p => p !== current).map(p => p.slug));
       let candidate = slug;
-      for (let i = 2; slug && this.document.pages.some(p => p !== this.page && p.slug === candidate); i++) {
-        candidate = slug.slice(0, 76).replace(/-$/, '') + '-' + i;
+      for (let i = 2; slug && used.has(candidate); i++) {
+        candidate = slug.slice(0, 79 - String(i).length).replace(/-$/, '') + '-' + i;
       }
       this.page.slug = candidate;
     },
     createPage() {
+      if (this.document.pages.length >= this.maxPages) return;
       this.query = '';
-      this.document.pages.push({title: '', slug: '', section: '', include: false,
+      const pages = this.snapshotPages();
+      pages.push({title: '', slug: '', section: '', include: false,
         blocks: [{type: 'text', text: ''}], gallery: []});
-      this.select(this.document.pages.length - 1);
+      this.activate(pages.length - 1, pages);
+      this.showPage();
       this.autoSlug = true;
       this.$nextTick(() => {
         this.$refs.options.open = true;
@@ -225,11 +330,12 @@ export default {
     },
     removePage() {
       if (!window.confirm(this.t('removePageConfirm'))) return;
-      const pages = this.document.pages;
+      const pages = this.document.pages.slice();
       pages.splice(this.selected, 1);
       const next = Math.max(0, Math.min(this.selected, pages.length - 1));
+      this.activate(next, pages);
       if (!pages.length || !this.results.some(group => group.pages.includes(pages[next]))) this.query = '';
-      this.select(next);
+      this.showPage();
     },
     startSection(group) {
       this.section = group ? {slug: group.slug, title: group.title, editing: true} : {title: '', slug: ''};
@@ -254,6 +360,7 @@ export default {
     },
     invalidPage(index, field, message) {
       this.error = this.t(message);
+      this.query = '';
       this.select(index);
       this.$nextTick(() => {
         const input = this.$refs[field];
@@ -266,6 +373,7 @@ export default {
     save() {
       if (this.busy || this.section || this.queueId) return;
       const seen = new Set();
+      const pages = this.document.pages.slice();
       for (const [index, page] of this.document.pages.entries()) {
         if (!page.title.trim() || !slugPattern.test(page.slug) || seen.has(page.slug) ||
             page.slug === 'index' || page.slug.startsWith('section-')) {
@@ -277,18 +385,17 @@ export default {
           if (tags.length > 20 || tags.some(tag => tag.length > 60)) {
             return this.invalidPage(index, 'tags', 'tagsError');
           }
-          if (!article.date.trim() && !article.summary.trim() && !tags.length) this.$delete(page, 'article');
-          else article.tags = tags;
+          pages[index] = {...page, article: {...article, tags}};
+          if (!article.date.trim() && !article.summary.trim() && !tags.length) delete pages[index].article;
         }
         seen.add(page.slug);
       }
       return this.perform(async () => {
         const {document, revision} = await this.request(this.site, 'save', {
-          revision: this.revision, document: this.document
+          revision: this.revision, document: {...this.document, pages}
         });
-        this.document = document;
+        this.setDraft(document, this.selected);
         this.revision = revision;
-        this.saved = cloneDeep(document);
         this.autoSlug = false;
         this.status = this.t('saved');
       }, 'saveError');
@@ -331,6 +438,7 @@ export default {
     },
     reviewPublication() {
       this.reviewIndexing = this.publishedIndexing;
+      this.reviewOffset = 0;
       this.confirming = true;
       this.$nextTick(() => {
         this.$el.scrollIntoView({block: 'start'});
@@ -364,7 +472,7 @@ export default {
         (typeof op.output === 'string' ? JSON.parse(op.output) : op.output);
       if (!result || !result.storageId) {
         this.status = '';
-        this.error = this.t('publishError');
+        this.error = this.message(op && (op.errorMessage || op.errorType), 'publishError');
         return;
       }
       this.publishedIndexing = this.reviewIndexing;
