@@ -52,6 +52,9 @@
   aside { position: sticky; top: 92px; gap: 6px; max-height: max(340px, calc(100vh - 270px)); }
   aside > * { flex-shrink: 0; }
   aside > button { align-self: flex-start; }
+  .se-ranges { display: flex; gap: 6px; align-items: center; margin: 4px 0; }
+  .se-ranges > select { margin: 0; width: auto; flex: 1; }
+  .se-ranges button { flex: none; }
   .se-list { min-height: 100px; position: relative; overflow-y: auto; flex-shrink: 1; padding: 5px; }
   .se-list nav + nav { margin-top: 12px; }
   .se-item[aria-current] { box-shadow: inset 3px 0 var(--accent); font-weight: 600; }
@@ -107,6 +110,7 @@
     .se-current, .se-layout:not(.se-browse) aside, .se-browse main.se-stack { display: none; }
     aside { position: static; max-height: none; }
     .se-list { max-height: max(240px, calc(100dvh - 355px)); }
+    .se-ranges + .se-list { max-height: max(180px, calc(100dvh - 435px)); }
     .se-bar .se-row { gap: 4px; justify-content: space-between; }
     .se-bar button { padding: 8px; font-size: 14px; }
     h1 { font-size: 22px; }
